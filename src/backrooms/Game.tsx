@@ -374,6 +374,18 @@ export function BackroomsGame() {
           <p className="mt-3 font-mono text-lg text-muted-foreground">WASD / arrows · Mouse look · Shift sprint · Space jump · Q use · E inventory · C crouch · Click punch</p>
           <p className="mt-2 font-mono text-lg text-muted-foreground">{s.index === 7 ? "The chase starts immediately." : "Five phases. The hunt grows more dangerous as time runs out."}{networked ? " Shared games never pause." : ""}</p>
         </>}
+        {(screen === "brief" || screen === "paused") && <details className="mt-4 border border-panel-edge p-3 font-mono">
+          <summary className="cursor-pointer text-lg text-primary">How to play · tutorial</summary>
+          <div className="mt-3 space-y-3 text-base text-muted-foreground">
+            <p><strong className="text-foreground">Controls:</strong> Move with WASD or arrow keys, look with the mouse, hold Shift to sprint, Space to jump, and C to crouch. Press Q near an item or mechanism to use it. Press E to open your inventory; press Escape to pause.</p>
+            <p><strong className="text-foreground">Your objective:</strong> {s.index === 0
+              ? "Find all 3 ladder rungs and use Q at the ladder to repair it, then use it again to climb into the vent. Find the key there, return down the ladder, and unlock the door beyond the pitfalls."
+              : s.index === 7
+                ? "Run straight for the exit. The hunt is already underway, so keep moving and avoid obstacles."
+                : `Find the ${level.required} ${level.item.toLowerCase()}s, then reach and open the exit.`}</p>
+            <p><strong className="text-foreground">Stay alive:</strong> Watch the phase and timer at the top of the screen—the hunt gets more dangerous as time runs out. Crouch to move quietly and improve your chance of being missed. On touch devices, use the on-screen movement and Use buttons.</p>
+          </div>
+        </details>}
         {screen === "dead" && <p className="mt-3 font-mono text-xl">{networked && !isHost ? "The host can restart the level. Watch the room or leave while you wait." : "Keep moving when the lights fail. Sprint between corridors and plan your escape route."}</p>}
         {screen === "escaped" && <p className="mt-3 font-mono text-xl">{s.index === 0 ? "You repaired the ladder and slipped through the wall." : "The exit leads deeper into the Backrooms."} {networked && !isHost ? "Waiting for the host to open the next level." : `Next: Level ${LEVELS[s.index + 1]?.id}.`}</p>}
         {screen === "finished" && <p className="mt-3 font-mono text-xl">{s.index === 0 ? "You found the vent key and opened the door beyond the pitfalls. You made it out." : "All eight levels escaped. You made it out."}</p>}
