@@ -1,11 +1,25 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { isTypingTarget } from "@/backrooms/input";
+import { defaultBackroomsSettings, loadBackroomsSettings, saveBackroomsSettings, setBackroomsBind } from "@/backrooms/controls";
 import { canLeave, completionScreen, createSession, interact, stepSession } from "@/backrooms/rules";
 import { MAP_EXIT, MAP_LADDER, VENT_END, VENT_FLOOR } from "@/backrooms/uploaded-map";
 import { INVENTORY_KEY, INTERACT_KEY, hotbarIndex, cycleSlot, swapSlots } from "@/backrooms/inventory";
 import { collides } from "@/game/sim";
 
 describe("Backrooms requested controls and escape", () => {
+  beforeEach(() => localStorage.clear());
+  it("supports rebindable controls, preserves unique bindings, and saves sensitivity", () => {
+    const defaults = defaultBackroomsSettings();
+    expect(defaults.binds.sprint).toBe("ShiftLeft");
+    const rebound = setBackroomsBind(defaults, "forward", "KeyS");
+    expect(rebound.binds.forward).toBe("KeyS");
+    expect(rebound.binds.back).toBe("KeyW");
+    expect(setBackroomsBind(rebound, "forward", "Digit1")).toBe(rebound);
+    expect(setBackroomsBind(rebound, "forward", "ArrowUp")).toBe(rebound);
+    expect(setBackroomsBind(rebound, "jump", "Mouse1")).toBe(rebound);
+    expect(saveBackroomsSettings({ ...rebound, sensitivity: 1.75 })).toBe(true);
+    expect(loadBackroomsSettings()).toEqual({ ...rebound, sensitivity: 1.75 });
+  });
   it("opens inventory with E and interacts with Q", () => {
     expect(INVENTORY_KEY).toBe("KeyE");
     expect(INTERACT_KEY).toBe("KeyQ");

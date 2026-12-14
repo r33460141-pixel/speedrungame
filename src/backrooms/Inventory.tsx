@@ -23,7 +23,7 @@ export function InventoryHud({ session: s, slots, selected, onSelect, onSwap, on
       onDragOver={e => e.preventDefault()}
       onDrop={(e) => { e.preventDefault(); if (dragged.current !== null) onSwap(dragged.current, index); dragged.current = null; }}
       onClick={() => { if (index < HOTBAR_SIZE) onSelect(index); }}>
-      {kind && count > 0 && <ItemArtwork kind={kind} />}
+      {kind && count > 0 && kind !== "fists" && <ItemArtwork kind={kind} />}
       {!open && kind && count > 0 && kind !== "fists" && <span className="br-stack">{count}</span>}
     </Button>;
   };

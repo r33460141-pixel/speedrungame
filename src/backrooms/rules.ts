@@ -1,5 +1,5 @@
 import { rng, SIZE, WALL_H } from "@/game/maze";
-import { Voxels, stepBody, PLAYER_H, PLAYER_R, type Body } from "@/game/sim";
+import { Voxels, stepBody, PLAYER_H, PLAYER_R, SPEED, SPRINT, type Body } from "@/game/sim";
 import { DESK_TOP, DRAWER_X, DRAWER_Y, TABLE_PARTS, drawerParts, overlapsFurniture, voxelCollision } from "./furniture";
 import { MAP_TRANSFORM } from "./map-data";
 import { configureUploadedMap, MAP_START, MAP_KEY_SPOTS, MAP_LADDER, MAP_EXIT, VENT_FLOOR } from "./uploaded-map";
@@ -8,6 +8,7 @@ import { DEFAULT_TIME_LIMIT, validTimeLimitSeconds } from "./timer";
 export const LEVEL_IDS = ["0", "1", "2", "3", "4.2", "37", "94", "!"] as const;
 export type LevelId = typeof LEVEL_IDS[number];
 export const PHASE_SECONDS = 60;
+export const ENTITY_HUNT_SPEED = SPEED * SPRINT;
 export const LEVELS = [
   { id: "0", name: "The Lobby", task: "Find 3 ladder rungs and repair the ladder. Collect the key in the vent, then open the door beyond the pitfalls.", item: "Key", required: 1, theme: "office", entity: "Entity 3" },
   { id: "1", name: "Habitable Zone", task: "Restore power with 3 fuses, then open the service door.", item: "Fuse", required: 3, theme: "garage", entity: "Captain Clark-inspired" },
@@ -370,7 +371,7 @@ export function stepWorld(s: Session, players: Player[], h: number) {
     m.timer -= h;
     if (m.timer <= 0 || Math.hypot(m.tx - m.x, m.tz - m.z) < .6) { const at = spawnPoint(s, [], 0, 99); if (at) { m.tx = at.x; m.tz = at.z; } m.timer = 12; }
   }
-  const speed = m.state === "wander" ? 1.5 : run ? 3.3 : phase >= 5 ? 5 : phase >= 3 ? 4.6 : 3.6;
+  const speed = ENTITY_HUNT_SPEED;
   const next = route(s.vox, m.x, m.z, m.tx, m.tz, false);
   const gx = next ? next.x + .5 : m.tx, gz = next ? next.z + .5 : m.tz;
   const dx = gx - m.x, dz = gz - m.z, length = Math.hypot(dx, dz);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { countdownSeconds, validTimeLimitSeconds } from "../backrooms/timer";
+import { parseTime } from "../game/time";
 import { applySnapshot, createSession, phaseAt, snapshot, usesCaptainClark } from "../backrooms/rules";
 import { snapshotSchema } from "../backrooms/network";
 
@@ -8,6 +9,13 @@ describe("Backrooms countdown", () => {
     for (const seconds of [5, 10, 15, 100, 300, 305]) expect(validTimeLimitSeconds(seconds)).toBe(true);
     for (const seconds of [0, -5, 3, 7, 5.5, NaN, Infinity]) expect(validTimeLimitSeconds(seconds)).toBe(false);
     expect(() => createSession(0, 1, 421)).toThrow(RangeError);
+  });
+  it("parses the time limit as minutes and seconds with five-second precision", () => {
+    expect(parseTime("5:00")).toBe(300000);
+    expect(parseTime("1:05")).toBe(65000);
+    expect(parseTime("0:05")).toBe(5000);
+    expect(parseTime("1:04")).toBeNull();
+    expect(parseTime("0:00")).toBeNull();
   });
   it("counts down from the chosen time limit", () => {
     expect(countdownSeconds(0, 600)).toBe(600);

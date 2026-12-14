@@ -78,7 +78,7 @@ function picture(kind: ItemKind) {
 }
 // Draw every thumbnail during the briefing so a pickup never pauses play to render one.
 export function preloadItemArtwork() {
-  for (const kind of ["fists", "objective", "rung"] as const) void picture(kind).catch(() => undefined);
+  for (const kind of ["objective", "rung"] as const) void picture(kind).catch(() => undefined);
 }
 export function ItemArtwork({ kind }: { kind: ItemKind }) {
   const [src, setSrc] = useState<string>();

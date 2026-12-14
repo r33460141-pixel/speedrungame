@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Expand, Play, RotateCcw, Copy, Check, LogOut, Backpack } from "lucide-react";
@@ -15,14 +15,20 @@ import {
 import { audioLevel, gameSound, unlockAudio } from "./sound";
 import { isTypingTarget } from "./input";
 import { InventoryHud } from "./Inventory";
-import { INITIAL_HOTBAR, INVENTORY_KEY, INTERACT_KEY, cycleSlot, hotbarIndex, swapSlots } from "./inventory";
-import { countdownSeconds, DEFAULT_TIME_LIMIT, validTimeLimitSeconds } from "./timer";
+import { INITIAL_HOTBAR, cycleSlot, hotbarIndex, swapSlots } from "./inventory";
+import { BackroomsSettingsPanel } from "./Settings";
+import {
+  backroomsKeyName, loadBackroomsSettings, saveBackroomsSettings, type BackroomsSettings,
+} from "./controls";
+import { countdownSeconds, DEFAULT_TIME_LIMIT } from "./timer";
 import { loadBoard, saveEntry, parsePrediction, estimationDelta, type Entry } from "@/game/leaderboard";
 import { AccuracyBoard, PredictionInput } from "@/game/Estimation";
 import { formatTime } from "@/game/rules";
+import { parseTime } from "@/game/time";
 
 const PHASE_NAMES = ["Sound tracking", "Scent tracking", "Heightened aggression", "Full pursuit", "Final hunt"];
 const inputClass = "min-w-0 border border-panel-edge bg-hud px-3 py-2 font-mono text-xl text-foreground outline-none placeholder:text-muted-foreground focus:border-primary";
+const formatDurationInput = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 const worldSignature = (s: ReturnType<typeof createSession>) => JSON.stringify([s.collected, s.opened, s.repaired, s.kills, s.complete, s.failed]);
 
 export function BackroomsGame() {
@@ -34,14 +40,15 @@ export function BackroomsGame() {
   const scareTimer = useRef<ReturnType<typeof setTimeout> | null>(null), claimTick = useRef(0), lastWorld = useRef("");
   const [revision, bump] = useState(0), [screen, setScreen] = useState<"brief" | "playing" | "paused" | "dead" | "escaped" | "finished">("brief");
   const [snapshotState, setSnapshotState] = useState({ elapsed: 0, phase: 1, timeLimit: DEFAULT_TIME_LIMIT }), [message, setMessage] = useState("");
-  const [timeLimitInput, setTimeLimitInput] = useState(String(DEFAULT_TIME_LIMIT));
+  const [timeLimitInput, setTimeLimitInput] = useState(formatDurationInput(DEFAULT_TIME_LIMIT));
   const [prediction, setPrediction] = useState("");
   const predictionRef = useRef(prediction); predictionRef.current = prediction;
   const run = useRef<{ estimateMs: number; startedElapsed: number } | null>(null);
   const resultRef = useRef<Entry | null>(null);
   const [result, setResult] = useState<Entry | null>(null), [board, setBoard] = useState<Entry[] | null>(null), [saved, setSaved] = useState(false);
   const predictedMs = parsePrediction(prediction);
-  const validTimeLimit = validTimeLimitSeconds(Number(timeLimitInput));
+  const timeLimitMs = parseTime(timeLimitInput);
+  const validTimeLimit = timeLimitMs !== null;
   const [netView, setNetView] = useState<NetworkView>({ ...OFFLINE_VIEW });
   const netViewRef = useRef(netView); netViewRef.current = netView; screenRef.current = screen;
   const [playerName, setPlayerName] = useState("Explorer"), [joinCode, setJoinCode] = useState("");
@@ -49,6 +56,10 @@ export function BackroomsGame() {
   const [scare, setScare] = useState(false), [copied, setCopied] = useState(false);
   const [playerStunned, setPlayerStunned] = useState(false);
   const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settings, setSettings] = useState(loadBackroomsSettings);
+  const settingsRef = useRef(settings); settingsRef.current = settings;
+  const [settingsSaveError, setSettingsSaveError] = useState(false);
   const [inventoryOpen, setInventoryOpen] = useState(false);
   const inventoryRef = useRef(false); inventoryRef.current = inventoryOpen;
   const [slots, setSlots] = useState(() => [...INITIAL_HOTBAR, ...Array<null>(27).fill(null)]);
@@ -59,6 +70,11 @@ export function BackroomsGame() {
     selectedRef.current = index; setSelected(index);
     live.current.unarmed = true; live.current.aiming = false;
   };
+  const updateSettings = useCallback((next: BackroomsSettings) => {
+    settingsRef.current = next;
+    setSettings(next);
+    setSettingsSaveError(!saveBackroomsSettings(next));
+  }, []);
   const moveSlot = (from: number, to: number) => {
     const next = swapSlots(slotsRef.current, from, to); slotsRef.current = next; setSlots(next); selectSlot(selectedRef.current);
   };
@@ -94,6 +110,7 @@ export function BackroomsGame() {
       run.current = { estimateMs, startedElapsed: live.current.session.elapsed };
     }
     setInventoryOpen(false); inventoryRef.current = false;
+    setSettingsOpen(false);
     live.current.paused = false; setScreen("playing"); screenRef.current = "playing";
     unlockAudio(); requestLock();
   };
@@ -102,7 +119,7 @@ export function BackroomsGame() {
     keys.current.clear(); setScare(false); setPlayerStunned(false); selectSlot(0); setInventoryOpen(false); inventoryRef.current = false; live.current.aiming = false;
     run.current = null; resultRef.current = null; setResult(null); setSaved(false); setBoard(null); setPrediction(""); predictionRef.current = "";
     const next = createSession(index, nextSeed, live.current.session.timeLimit); next.host = host;
-    if (host) setTimeLimitInput(String(next.timeLimit));
+    if (host) setTimeLimitInput(formatDurationInput(next.timeLimit));
     next.me.id = roomRef.current?.id ?? "local"; next.me.name = host && !roomRef.current ? "You" : playerNameRef.current;
     live.current.session = next; live.current.controls.yaw = index === 0 ? 0 : Math.PI; live.current.pitch = 0; live.current.paused = true;
     lastWorld.current = worldSignature(next);
@@ -182,10 +199,12 @@ export function BackroomsGame() {
     if (next) { if (document.pointerLockElement) document.exitPointerLock(); } else requestLock();
   };
   const syncControls = () => {
-    const c = live.current.controls, k = keys.current, typing = inventoryRef.current || isTypingTarget(document.activeElement) || screenRef.current !== "playing";
-    c.forward = typing ? 0 : Number(k.has("KeyW") || k.has("ArrowUp")) - Number(k.has("KeyS") || k.has("ArrowDown")) + live.current.touchY;
-    c.strafe = typing ? 0 : Number(k.has("KeyD") || k.has("ArrowRight")) - Number(k.has("KeyA") || k.has("ArrowLeft")) + live.current.touchX;
-    c.sprint = !typing && (k.has("ShiftLeft") || k.has("ShiftRight")); c.jump = !typing && k.has("Space"); c.crouch = !typing && k.has("KeyC");
+    const c = live.current.controls, k = keys.current, binds = settingsRef.current.binds;
+    const typing = inventoryRef.current || isTypingTarget(document.activeElement) || screenRef.current !== "playing";
+    c.forward = typing ? 0 : Number(k.has(binds.forward) || k.has("ArrowUp")) - Number(k.has(binds.back) || k.has("ArrowDown")) + live.current.touchY;
+    c.strafe = typing ? 0 : Number(k.has(binds.right) || k.has("ArrowRight")) - Number(k.has(binds.left) || k.has("ArrowLeft")) + live.current.touchX;
+    c.sprint = !typing && (k.has(binds.sprint) || (binds.sprint === "ShiftLeft" && k.has("ShiftRight")));
+    c.jump = !typing && k.has(binds.jump); c.crouch = !typing && k.has(binds.crouch);
   };
   const hostRoom = async () => {
     const room = roomRef.current; if (!room) return;
@@ -241,28 +260,32 @@ export function BackroomsGame() {
     const kd = (event: KeyboardEvent) => {
       if (isTypingTarget(event.target)) { keys.current.clear(); syncControls(); return; }
       if (screenRef.current !== "playing") return;
-      if (event.code === INVENTORY_KEY && !event.repeat) { event.preventDefault(); toggleInventory(); return; }
+      const binds = settingsRef.current.binds;
+      if (event.code === binds.inventory && !event.repeat) { event.preventDefault(); toggleInventory(); return; }
       if (inventoryRef.current) { if (event.code === "Escape") toggleInventory(); return; }
-      if (event.code === "KeyV" && !event.repeat) { inspectHands(); return; }
+      if (event.code === binds.inspect && !event.repeat) { inspectHands(); return; }
       const index = hotbarIndex(event.code);
       if (index !== null) { selectSlot(index); return; }
-      if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyC"].includes(event.code)) event.preventDefault();
-      if (event.code === "KeyF" && !event.repeat) { full(); return; }
+      if (Object.values(binds).includes(event.code) || ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.code)) event.preventDefault();
+      if (event.code === binds.fullscreen && !event.repeat) { full(); return; }
       if (event.code === "Escape" && screenRef.current === "playing") { release(); setScreen("paused"); return; }
-      if (event.code === INTERACT_KEY && !event.repeat && !live.current.paused) { live.current.use = true; return; }
+      if (event.code === binds.interact && !event.repeat && !live.current.paused) { live.current.use = true; return; }
+      if (event.code === binds.punch && !event.repeat) { fire(); return; }
       keys.current.add(event.code); syncControls();
     };
     const ku = (event: KeyboardEvent) => { keys.current.delete(event.code); if (isTypingTarget(event.target)) keys.current.clear(); syncControls(); };
     const mm = (event: MouseEvent) => {
       if (document.pointerLockElement && !live.current.paused) {
         if (Math.abs(event.movementX) > 300 || Math.abs(event.movementY) > 300) return;
-        live.current.controls.yaw -= event.movementX * .002;
-        live.current.pitch = Math.max(-1.4, Math.min(1.4, live.current.pitch - event.movementY * .002));
+        const sensitivity = .002 * settingsRef.current.sensitivity;
+        live.current.controls.yaw -= event.movementX * sensitivity;
+        live.current.pitch = Math.max(-1.4, Math.min(1.4, live.current.pitch - event.movementY * sensitivity));
       }
     };
     const md = (event: MouseEvent) => {
       if (inventoryRef.current) return;
-      if (event.button !== 0 || !(event.target instanceof HTMLCanvasElement) || screenRef.current !== "playing") return;
+      if (`Mouse${event.button}` !== settingsRef.current.binds.punch || !(event.target instanceof HTMLCanvasElement) || screenRef.current !== "playing") return;
+      event.preventDefault();
       if (document.pointerLockElement) fire(); else { live.current.paused = false; requestLock(); }
     };
     const lock = () => {
@@ -378,14 +401,19 @@ export function BackroomsGame() {
           <p className="mt-2 font-mono text-lg text-muted-foreground">{s.index === 7 ? "The chase starts immediately." : "Five phases. The hunt grows more dangerous as time runs out."}{networked ? " Shared games never pause." : ""}</p>
         </>}
         {(screen === "brief" || screen === "paused") && <>
-          <Button type="button" variant="outline" aria-expanded={tutorialOpen} onClick={() => setTutorialOpen((open) => !open)} className="mt-4 font-mono">
-            {tutorialOpen ? "Close tutorial" : "Tutorial"}
-          </Button>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Button type="button" variant="outline" aria-expanded={tutorialOpen} onClick={() => setTutorialOpen((open) => !open)} className="font-mono">
+              {tutorialOpen ? "Close tutorial" : "Tutorial"}
+            </Button>
+            <Button type="button" variant="outline" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((open) => !open)} className="font-mono">
+              {settingsOpen ? "Close settings" : "Controls & sensitivity"}
+            </Button>
+          </div>
           {tutorialOpen && <div className="mt-3 border border-panel-edge p-3 font-mono">
             <div className="space-y-3 text-base text-muted-foreground">
-              <p><strong className="text-foreground">Controls:</strong> Move with WASD or arrow keys, look with the mouse, hold Shift to sprint, Space to jump, and C to crouch. Press Q near an item or mechanism to use it. Press E to open your inventory; press Escape to pause.</p>
+              <p><strong className="text-foreground">Controls:</strong> Move with your configured keys (WASD by default; arrow keys also work), look with the mouse, and use Controls &amp; sensitivity to change your keybinds or mouse sensitivity. Press {backroomsKeyName(settings.binds.interact)} near an item or mechanism to use it; press {backroomsKeyName(settings.binds.inventory)} for inventory; Escape pauses.</p>
               <p><strong className="text-foreground">Your objective:</strong> {s.index === 0
-                ? "Find all 3 ladder rungs and use Q at the ladder to repair it, then use it again to climb into the vent. Find the key there, return down the ladder, and unlock the door beyond the pitfalls."
+                ? `Find all 3 ladder rungs and use ${backroomsKeyName(settings.binds.interact)} at the ladder to repair it, then use it again to climb into the vent. Find the key there, return down the ladder, and unlock the door beyond the pitfalls.`
                 : s.index === 7
                   ? "Run straight for the exit. The hunt is already underway, so keep moving and avoid obstacles."
                   : `Find the ${level.required} ${level.item.toLowerCase()}s, then reach and open the exit.`}</p>
@@ -393,6 +421,7 @@ export function BackroomsGame() {
             </div>
           </div>
           }
+          {settingsOpen && <BackroomsSettingsPanel settings={settings} saveError={settingsSaveError} onChange={updateSettings} />}
         </>}
         {screen === "dead" && <p className="mt-3 font-mono text-xl">{networked && !isHost ? "The host can restart the level. Watch the room or leave while you wait." : "Keep moving when the lights fail. Sprint between corridors and plan your escape route."}</p>}
         {screen === "escaped" && <p className="mt-3 font-mono text-xl">{s.index === 0 ? "You repaired the ladder and slipped through the wall." : "The exit leads deeper into the Backrooms."} {networked && !isHost ? "Waiting for the host to open the next level." : `Next: Level ${LEVELS[s.index + 1]?.id}.`}</p>}
@@ -411,16 +440,17 @@ export function BackroomsGame() {
           <p className="mb-3 font-mono text-lg text-muted-foreground">Your prediction is separate from the phase time limit. In shared rooms, actual time starts when you enter.</p>
           <Button variant="ghost" onClick={() => setBoard(board ? null : loadBoard(`backrooms-level-${s.index}`))}>Leaderboard · this device · Level {level.id}</Button>
           {board && (board.length ? <AccuracyBoard list={board} /> : <p className="font-mono text-lg">No completed runs yet.</p>)}
-          <label className="font-mono text-lg text-muted-foreground" htmlFor="time-limit">Time limit (seconds)</label>
-          <input id="time-limit" type="number" min={5} step={5} className={`${inputClass} mt-1 w-full`} value={netView.status === "guest" ? s.timeLimit : timeLimitInput} disabled={networked || netView.status === "connecting"} aria-invalid={!networked && !validTimeLimit} onChange={(event) => {
+          <label className="font-mono text-lg text-muted-foreground" htmlFor="time-limit">Time limit (minutes:seconds)</label>
+          <input id="time-limit" type="text" inputMode="text" maxLength={6} placeholder="5:00" className={`${inputClass} mt-1 w-full`} value={netView.status === "guest" ? formatDurationInput(s.timeLimit) : timeLimitInput} disabled={networked || netView.status === "connecting"} aria-invalid={!networked && !validTimeLimit} onChange={(event) => {
             const value = event.target.value; setTimeLimitInput(value);
-            if (validTimeLimitSeconds(Number(value))) {
-              s.timeLimit = Number(value);
+            const limitMs = parseTime(value);
+            if (limitMs !== null) {
+              s.timeLimit = limitMs / 1000;
               setSnapshotState({ elapsed: s.elapsed, phase: phaseAt(s.elapsed, s.timeLimit), timeLimit: s.timeLimit });
             }
           }} />
-          <p className="mt-1 mb-3 font-mono text-lg text-muted-foreground">Choose a positive number of seconds divisible by 5. Each phase gets one fifth of the time. Shared rooms use the host's limit.</p>
-          {!networked && !validTimeLimit && <p className="mb-3 font-mono text-lg text-destructive" role="alert">Time limit must be a positive multiple of 5 seconds.</p>}
+          <p className="mt-1 mb-3 font-mono text-lg text-muted-foreground">Enter minutes:seconds, with seconds in steps of 5 (00, 05, 10 … 55). Each phase gets one fifth of the time. Shared rooms use the host's limit.</p>
+          {!networked && !validTimeLimit && <p className="mb-3 font-mono text-lg text-destructive" role="alert">Enter a positive time such as 5:00, with seconds in steps of 5.</p>}
           <label className="font-mono text-lg text-muted-foreground" htmlFor="explorer-name">Display name · no account needed</label>
           <input id="explorer-name" className={`${inputClass} mt-1 w-full`} value={playerName} maxLength={14} disabled={networked || netView.status === "connecting"} onChange={(event) => setPlayerName(event.target.value)} />
           {!networked && netView.status !== "connecting" && <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -442,7 +472,6 @@ export function BackroomsGame() {
           <Button asChild variant="secondary"><Link to="/" onClick={leaveForHome}><ArrowLeft />Home</Link></Button>
           <Button aria-label="Fullscreen" title="Fullscreen" size="icon" variant="secondary" onClick={() => void toggleFullscreen()}><Expand /></Button>
         </div>
-        {screen !== "finished" && <div className="mt-5 flex flex-wrap gap-2 border-t border-panel-edge pt-3 font-mono text-lg text-muted-foreground">{LEVEL_IDS.map((id, i) => <span key={id} className={i === s.index ? "text-primary" : ""}>{id}{i < 7 ? " →" : ""}</span>)}</div>}
       </section>
     </div>}
   </div>;

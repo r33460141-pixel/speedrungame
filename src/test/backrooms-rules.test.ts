@@ -1,6 +1,7 @@
 import { requireValue } from "@/lib/required-value";
 import { describe, expect, it } from "vitest";
-import { DESK_SURVIVAL, PEEK_SECONDS, PHASES, PHASE_SECONDS, canLeave, createSession, interact, lightState, phaseAt, shoot, stepSession, stepWorld, usesCaptainClark, type Player, } from "@/backrooms/rules";
+import { DESK_SURVIVAL, ENTITY_HUNT_SPEED, PEEK_SECONDS, PHASES, PHASE_SECONDS, canLeave, createSession, interact, lightState, phaseAt, shoot, stepSession, stepWorld, usesCaptainClark, type Player, } from "@/backrooms/rules";
+import { moveSpeed, SPEED } from "@/game/sim";
 const IDLE = { forward: 0, strafe: 0, yaw: 0, sprint: false, jump: false, crouch: false };
 const player = (id: string, x: number, z: number, over: Partial<Player> = {}): Player => ({ id, name: id, x, y: 0, z, yaw: 0, alive: true, hide: null, moving: false, sprint: false, crouch: false, ...over });
 const has = (s: {
@@ -9,6 +10,14 @@ const has = (s: {
     }[];
 }, type: string) => s.events.some((e) => e.type === type);
 describe("Backrooms hiding, loot and hunt rules", () => {
+    it("lets a pursuing entity outrun walking and match sprint speed", () => {
+        const s = createSession(7), m = s.monster;
+        Object.assign(m, { x: 18.5, z: 10.5, tx: 18.5, tz: 5, active: true, state: "hunt", memory: 5 });
+        expect(ENTITY_HUNT_SPEED).toBeGreaterThan(SPEED);
+        expect(ENTITY_HUNT_SPEED).toBeCloseTo(moveSpeed(s.vox, s.body, true));
+        stepWorld(s, [s.me], .05);
+        expect(Math.hypot(m.x - 18.5, m.z - 10.5)).toBeCloseTo(ENTITY_HUNT_SPEED * .05, 3);
+    });
     it("brings Captain Clark into displayed phase 3 at 120 seconds despite unlucky spawn samples", () => {
         const s = createSession(0);
         expect(usesCaptainClark({ index: 0, elapsed: 119.99 })).toBe(false);

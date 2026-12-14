@@ -217,7 +217,7 @@ function HomeScreen() {
               <div className="absolute inset-0 bg-gradient-to-b from-hud/75 via-transparent to-hud/70" />
               <div className="absolute inset-x-0 top-6 flex flex-col items-center px-4 text-center sm:top-10">
                 <h1 className="font-pixel text-4xl tracking-wider text-foreground drop-shadow-[0_4px_0_var(--hud)] sm:text-6xl">{mode === "classic" ? "SPEEDRUN" : "BACKROOMS"}</h1>
-                <p className="mt-1.5 font-mono text-xl tracking-wide text-primary drop-shadow-[0_2px_0_var(--hud)] sm:text-2xl">{mode === "classic" ? "12 EYES · 6-LETTER WORD · 2 ROUNDS" : "0 · 1 · 2 · 3 · 4.2 · 37 · 94 · !"}</p>
+                <p className="mt-1.5 font-mono text-xl tracking-wide text-primary drop-shadow-[0_2px_0_var(--hud)] sm:text-2xl">{mode === "classic" ? "12 EYES · 6-LETTER WORD · 2 ROUNDS" : "SURVIVE THE HUNT · FIND YOUR WAY OUT"}</p>
               </div>
             </div>
           )}
