@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { isTypingTarget } from "@/backrooms/input";
 import { defaultBackroomsSettings, loadBackroomsSettings, saveBackroomsSettings, setBackroomsBind } from "@/backrooms/controls";
-import { canLeave, completionScreen, createSession, interact, stepSession } from "@/backrooms/rules";
+import { canLeave, completionScreen, createSession, interact, shouldShowEntity3Jumpscare, stepSession } from "@/backrooms/rules";
+import { DESK_TOP } from "@/backrooms/furniture";
 import { MAP_EXIT, MAP_LADDER, VENT_END, VENT_FLOOR } from "@/backrooms/uploaded-map";
 import { INVENTORY_KEY, INTERACT_KEY, hotbarIndex, cycleSlot, swapSlots } from "@/backrooms/inventory";
 import { collides } from "@/game/sim";
@@ -11,14 +12,23 @@ describe("Backrooms requested controls and escape", () => {
   it("supports rebindable controls, preserves unique bindings, and saves sensitivity", () => {
     const defaults = defaultBackroomsSettings();
     expect(defaults.binds.sprint).toBe("ShiftLeft");
+    expect(defaults.jumpscareEnabled).toBe(true);
     const rebound = setBackroomsBind(defaults, "forward", "KeyS");
     expect(rebound.binds.forward).toBe("KeyS");
     expect(rebound.binds.back).toBe("KeyW");
     expect(setBackroomsBind(rebound, "forward", "Digit1")).toBe(rebound);
     expect(setBackroomsBind(rebound, "forward", "ArrowUp")).toBe(rebound);
     expect(setBackroomsBind(rebound, "jump", "Mouse1")).toBe(rebound);
-    expect(saveBackroomsSettings({ ...rebound, sensitivity: 1.75 })).toBe(true);
-    expect(loadBackroomsSettings()).toEqual({ ...rebound, sensitivity: 1.75 });
+    const customized = { ...rebound, sensitivity: 1.75, jumpscareEnabled: false };
+    expect(saveBackroomsSettings(customized)).toBe(true);
+    expect(loadBackroomsSettings()).toEqual(customized);
+  });
+  it("limits the screenshot jumpscare to Entity 3, not Captain Clark", () => {
+    const entity3 = createSession(0);
+    expect(shouldShowEntity3Jumpscare(entity3)).toBe(true);
+    entity3.elapsed = 120;
+    expect(shouldShowEntity3Jumpscare(entity3)).toBe(false);
+    expect(shouldShowEntity3Jumpscare(createSession(1))).toBe(false);
   });
   it("opens inventory with E and interacts with Q", () => {
     expect(INVENTORY_KEY).toBe("KeyE");
@@ -31,6 +41,20 @@ describe("Backrooms requested controls and escape", () => {
     expect(cycleSlot(8, 1)).toBe(0);
     expect(cycleSlot(0, -1)).toBe(8);
     expect(swapSlots(["fists", "objective", null], 1, 2)).toEqual(["fists", null, "objective"]);
+  });
+  it("jumps onto and over a desk", () => {
+    const s = createSession(1);
+    s.host = false;
+    const desk = s.desks[0];
+    if (!desk) throw new Error("Missing desk");
+    Object.assign(s.body, { x: desk.x, z: desk.z - 2, y: 0, vy: 0, grounded: true, vx: 0, vz: 0 });
+    let highest = s.body.y;
+    for (let i = 0; i < 40; i++) {
+      stepSession(s, { forward: 1, strafe: 0, yaw: Math.PI, sprint: false, jump: i === 0, crouch: false }, .05);
+      highest = Math.max(highest, s.body.y);
+    }
+    expect(highest).toBeGreaterThan(DESK_TOP);
+    expect(s.body.z).toBeGreaterThan(desk.z + .8);
   });
   it("isolates room code typing from game keybinds", () => {
     expect(isTypingTarget(document.createElement("input"))).toBe(true);

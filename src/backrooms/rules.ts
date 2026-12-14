@@ -2,13 +2,19 @@ import { rng, SIZE, WALL_H } from "@/game/maze";
 import { Voxels, stepBody, PLAYER_H, PLAYER_R, SPEED, SPRINT, type Body } from "@/game/sim";
 import { DESK_TOP, DRAWER_X, DRAWER_Y, TABLE_PARTS, drawerParts, overlapsFurniture, voxelCollision } from "./furniture";
 import { MAP_TRANSFORM } from "./map-data";
-import { configureUploadedMap, MAP_START, MAP_KEY_SPOTS, MAP_LADDER, MAP_EXIT, VENT_FLOOR } from "./uploaded-map";
+import { configureUploadedMap, isPitwallHole, MAP_START, MAP_KEY_SPOTS, MAP_LADDER, MAP_EXIT, VENT_FLOOR } from "./uploaded-map";
 import { DEFAULT_TIME_LIMIT, validTimeLimitSeconds } from "./timer";
 
 export const LEVEL_IDS = ["0", "1", "2", "3", "4.2", "37", "94", "!"] as const;
 export type LevelId = typeof LEVEL_IDS[number];
 export const PHASE_SECONDS = 60;
 export const ENTITY_HUNT_SPEED = SPEED * SPRINT;
+export const BACKROOMS_JUMP_V = 9.5;
+const BACKROOMS_WALK_JUMP_IMPULSE = 3.2;
+export const PITWALL_TRAP_ACHIEVEMENT = "Pitwall Ploy";
+export const PITWALL_TRAP_BONUS_POINTS = 500;
+export const PITWALL_TRAP_FALL_SECONDS = 1.25;
+const LADDER_CLIMB_SECONDS = VENT_FLOOR / 2.4;
 export const LEVELS = [
   { id: "0", name: "The Lobby", task: "Find 3 ladder rungs and repair the ladder. Collect the key in the vent, then open the door beyond the pitfalls.", item: "Key", required: 1, theme: "office", entity: "Entity 3" },
   { id: "1", name: "Habitable Zone", task: "Restore power with 3 fuses, then open the service door.", item: "Fuse", required: 3, theme: "garage", entity: "Captain Clark-inspired" },
@@ -46,11 +52,14 @@ export { DESK_TOP } from "./furniture";
 export interface Inventory { gun: boolean; ammo: number; loaded: number; reloadLeft: number; fireworks: number }
 export interface FireworkProjectile { id: string; owner: string; x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number }
 export interface FireworkExplosion { id: string; x: number; y: number; z: number; age: number }
+interface PitwallTrapTarget extends Spot { owner: string; expiresAt: number }
+interface LadderClimb { direction: "up" | "down"; elapsed: number; startX: number; startY: number; startZ: number }
 export type GameEvent =
   | { type: "spawn" } | { type: "kill"; id: string } | { type: "found"; id: string } | { type: "missed"; id: string }
   | { type: "scare" } | { type: "noise" }
   | { type: "firework-thrown"; projectile: FireworkProjectile }
   | { type: "firework-exploded"; id: string; x: number; y: number; z: number }
+  | { type: "pitwall-trap"; owner: string }
   | { type: "player-stunned"; id: string; shooter: string };
 export interface Session {
   index: number; seed: number; elapsed: number; timeLimit: number; collected: string[]; rungsPlaced: number; repaired: boolean; climbed: boolean;
@@ -62,6 +71,8 @@ export interface Session {
   noises: { x: number; z: number; r: number }[]; events: GameEvent[]; rand: () => number; goal: { x: number; z: number } | null;
   playerStunUntil: number;
   scareAt: number; dropTimes: Record<string, number>;
+  pitwallTrapTarget: PitwallTrapTarget | null; pitwallTrapOwner: string | null; pitwallFallStarted: number | null;
+  climbing: LadderClimb | null;
 }
 export class BackroomsVoxels extends Voxels {
   size = SIZE;
@@ -124,7 +135,7 @@ export function createSession(index = 0, seed = 1, timeLimit = DEFAULT_TIME_LIMI
     opened: [],
     inv: { gun: false, ammo: 0, loaded: 0, reloadLeft: 0, fireworks: 0 }, projectiles: [], explosions: [], nextFireworkId: 0,
     noises: [], events: [], rand: rng(seed * 31 + index + 7), goal: null,
-    playerStunUntil: 0, dropTimes: {}, scareAt: 10 + r() * 8 };
+    playerStunUntil: 0, dropTimes: {}, scareAt: 10 + r() * 8, pitwallTrapTarget: null, pitwallTrapOwner: null, pitwallFallStarted: null, climbing: null };
   if (index === 0) {
     v.size = MAP_TRANSFORM.size; v.data = new Uint8Array(v.size * v.size * (WALL_H + 2));
     configureUploadedMap(v);
@@ -169,6 +180,9 @@ export function phaseAt(seconds: number, timeLimit = DEFAULT_TIME_LIMIT) { retur
 export function usesCaptainClark(s: Pick<Session, "index" | "elapsed"> & Partial<Pick<Session, "timeLimit">>) {
   return getLevel(s.index).entity.startsWith("Captain") || (s.index !== 7 && phaseAt(s.elapsed, s.timeLimit) >= 3);
 }
+export function shouldShowEntity3Jumpscare(s: Pick<Session, "index" | "elapsed" | "timeLimit">) {
+  return s.index === 0 && !usesCaptainClark(s);
+}
 // Lights flicker for a few seconds, then go out. From phase 1 that happens every 30 s.
 export function lightState(seconds: number, timeLimit = DEFAULT_TIME_LIMIT): "on" | "flicker" | "dark" {
   const phaseSeconds = timeLimit / 5;
@@ -178,6 +192,19 @@ export function lightState(seconds: number, timeLimit = DEFAULT_TIME_LIMIT): "on
 }
 export function objectiveCount(s: Session) { return s.collected.filter((id) => id.startsWith("item-")).length; }
 export function rungCount(s: Session) { return s.collected.filter((id) => id.startsWith("rung-")).length; }
+export function nextObjective(s: Session) {
+  if (s.index === 0) {
+    if (!s.repaired) return rungCount(s) < 3 ? `Find ladder rungs · ${rungCount(s)}/3` : "Repair the ladder";
+    if (s.climbing?.direction === "up") return "Climb up to the vent";
+    if (s.climbing?.direction === "down") return "Climb down to the lobby";
+    if (s.body.y >= VENT_FLOOR - .1) return objectiveCount(s) ? "Climb down the ladder" : "Find the key in the vent";
+    if (!s.climbed) return "Climb up the ladder to the vent";
+    return objectiveCount(s) ? "Reach and unlock the exit" : "Return to the vent for the key";
+  }
+  const level = getLevel(s.index);
+  if (s.index === 7 || objectiveCount(s) >= level.required) return "Reach the exit";
+  return `Find ${level.item.toLowerCase()}s · ${objectiveCount(s)}/${level.required}`;
+}
 export function canLeave(s: Session) {
   return objectiveCount(s) >= getLevel(s.index).required && (s.index !== 0 || (s.repaired && s.climbed));
 }
@@ -224,12 +251,12 @@ export function interact(s: Session): string {
       s.repaired = s.rungsPlaced === 3;
       return s.repaired ? "Ladder repaired. Use it again to climb" : `Ladder rung placed · ${s.rungsPlaced}/3`;
     }
-    if (s.body.y >= VENT_FLOOR - .1) {
-      Object.assign(s.body, { x: p.x, y: 0, z: p.z + 1.5, vy: 0, vx: 0, vz: 0, grounded: true });
-      return "Back in the lobby. Open the door beyond the pitfalls";
-    }
-    s.body.y = VENT_FLOOR; s.body.vy = 0; s.body.vx = s.body.vz = 0; s.body.grounded = true; s.body.x = p.x; s.body.z = p.z + .5; s.climbed = true;
-    return "Walk through the vent";
+    if (s.climbing) return "Keep climbing the ladder";
+    s.climbing = {
+      direction: s.body.y >= VENT_FLOOR - .1 ? "down" : "up",
+      elapsed: 0, startX: s.body.x, startY: s.body.y, startZ: s.body.z,
+    };
+    return s.climbing.direction === "up" ? "Climbing up the ladder" : "Climbing down the ladder";
   }
   if (!canLeave(s)) return s.index === 0 ? "Door locked. Find the key in the vent first" : getLevel(s.index).task;
   s.complete = true;
@@ -281,6 +308,9 @@ function explodeFirework(s: Session, p: FireworkProjectile) {
   s.projectiles = s.projectiles.filter(projectile => projectile.id !== p.id);
   const m = s.monster, monsterDistance = Math.hypot(m.x - p.x, m.z - p.z);
   m.tx = p.x; m.tz = p.z; m.memory = 8; m.distracted = true;
+  s.pitwallTrapTarget = s.index === 0 && m.active && !isPitwallHole(m.x, m.z) && isPitwallHole(p.x, p.z)
+    ? { x: p.x, z: p.z, owner: p.owner, expiresAt: s.elapsed + 8 }
+    : null;
   if (m.active) {
     if (monsterDistance <= FIREWORK_BLAST_RADIUS) stunMonster(s, FIREWORK_STUN_SECONDS);
     else if (m.state !== "stun") m.state = "hunt";
@@ -402,6 +432,13 @@ export function stepWorld(s: Session, players: Player[], h: number) {
   for (const p of players) if (s.kills.includes(p.id)) p.alive = false;
   const alive = players.filter((p) => p.alive);
   if (!alive.length) { if (players.length) s.failed = true; return; }
+  if (s.pitwallTrapOwner) {
+    if (s.pitwallFallStarted !== null && s.elapsed - s.pitwallFallStarted >= PITWALL_TRAP_FALL_SECONDS) {
+      m.active = false;
+      s.pitwallFallStarted = null;
+    }
+    return;
+  }
   // The quiet minute still has distant noises and occasional corner scares,
   // but the character itself cannot exist until a dark phase.
   if (s.elapsed >= s.scareAt) {
@@ -446,6 +483,7 @@ export function stepWorld(s: Session, players: Player[], h: number) {
   }
   const noise = s.noises.find((n) => dist(n) < n.r); s.noises.length = 0;
   const target = best ?? noise;
+  const followingPitwallFirework = !!s.pitwallTrapTarget && m.distracted;
   if (m.distracted) {
     m.memory -= h;
     if (m.memory <= 0 || Math.hypot(m.tx - m.x, m.tz - m.z) < .75) {
@@ -473,6 +511,18 @@ export function stepWorld(s: Session, players: Player[], h: number) {
     if (next || !s.vox.get(Math.floor(nx), 0, Math.floor(nz))) { m.x = nx; m.z = nz; }
     m.yaw = Math.atan2(dx, dz);
   }
+  const trapTarget = s.pitwallTrapTarget;
+  if (trapTarget) {
+    if (s.elapsed > trapTarget.expiresAt) s.pitwallTrapTarget = null;
+    else if (followingPitwallFirework && Math.hypot(m.x - trapTarget.x, m.z - trapTarget.z) <= 1.2 && isPitwallHole(m.x, m.z)) {
+      s.pitwallTrapOwner = trapTarget.owner;
+      s.pitwallTrapTarget = null;
+      s.pitwallFallStarted = s.elapsed;
+      m.distracted = false; m.state = "stun"; m.timer = PITWALL_TRAP_FALL_SECONDS; m.memory = 0; m.victim = null;
+      s.events.push({ type: "pitwall-trap", owner: trapTarget.owner });
+      return;
+    }
+  }
   for (const p of alive) {
     const d = dist(p);
     if (p.hide?.startsWith("desk")) {
@@ -490,14 +540,40 @@ export function movement(c: Controls) {
   return { x: -Math.sin(c.yaw) * c.forward + Math.cos(c.yaw) * c.strafe, z: -Math.cos(c.yaw) * c.forward - Math.sin(c.yaw) * c.strafe };
 }
 function stepSelf(s: Session, c: Controls, h: number) {
+  if (s.climbing) {
+    const climb = s.climbing;
+    if (!playerIsStunned(s)) climb.elapsed = Math.min(LADDER_CLIMB_SECONDS, climb.elapsed + h);
+    const progress = climb.elapsed / LADDER_CLIMB_SECONDS;
+    const endY = climb.direction === "up" ? VENT_FLOOR : 0;
+    const endZ = MAP_LADDER.z + (climb.direction === "up" ? .5 : 1.5);
+    s.body.x = climb.startX + (MAP_LADDER.x - climb.startX) * progress;
+    s.body.y = climb.startY + (endY - climb.startY) * progress;
+    s.body.z = climb.startZ + (endZ - climb.startZ) * progress;
+    s.body.vx = s.body.vy = s.body.vz = 0;
+    s.body.grounded = progress >= 1;
+    s.hide = null;
+    Object.assign(s.me, { x: s.body.x, y: s.body.y, z: s.body.z, yaw: c.yaw, hide: null, moving: progress < 1, sprint: false, crouch: false });
+    if (progress >= 1) {
+      s.climbing = null;
+      s.climbed = true;
+      s.body.grounded = true;
+    }
+    return;
+  }
   if (playerIsStunned(s)) {
     s.body.vx = s.body.vz = 0;
     c = { ...c, forward: 0, strafe: 0, jump: false, sprint: false, crouch: s.me.crouch };
   }
   const m = movement(c);
   s.me.crouch = c.crouch;
+  const movementLength = Math.hypot(m.x, m.z);
+  if (c.jump && s.body.grounded && !c.sprint && movementLength > 0) {
+    const impulse = BACKROOMS_WALK_JUMP_IMPULSE / movementLength;
+    s.body.vx = (s.body.vx ?? 0) + m.x * impulse;
+    s.body.vz = (s.body.vz ?? 0) + m.z * impulse;
+  }
   // The vent shares ordinary movement, with exact raised-floor collision.
-  stepBody(s.vox, s.body, m.x * (c.crouch ? .45 : 1), m.z * (c.crouch ? .45 : 1), c.jump, h, c.sprint);
+  stepBody(s.vox, s.body, m.x * (c.crouch ? .45 : 1), m.z * (c.crouch ? .45 : 1), c.jump, h, c.sprint, undefined, BACKROOMS_JUMP_V);
   if (s.body.y < -3) { Object.assign(s.body, s.index === 0 ? MAP_START : { x: 7, z: 11 }); s.body.y = 0; s.body.vy = 0; }
   if (s.index > 0 && canLeave(s)) {
     const exit = s.props.find((p) => p.kind === "exit");
@@ -543,14 +619,17 @@ export function advanceSession(s: Session, c: Controls, dt: number) {
   for (let rest = Math.min(dt, .25); rest > 1e-6; rest -= .05) stepSession(s, c, Math.min(rest, .05));
 }
 // What the host sends to everyone else, and how the others take it in.
-export interface Snapshot { i: number; sd: number; e: number; timeLimit: number; m: Monster; c: string[]; o: string[]; r: boolean; rp?: number; k: string[]; fw: number; done: boolean; failed: boolean }
+export interface Snapshot { i: number; sd: number; e: number; timeLimit: number; m: Monster; c: string[]; o: string[]; r: boolean; rp?: number; cl?: boolean; k: string[]; fw: number; pt?: string | null; pf?: number | null; done: boolean; failed: boolean }
 export function snapshot(s: Session): Snapshot {
-  return { i: s.index, sd: s.seed, e: s.elapsed, timeLimit: s.timeLimit, m: s.monster, c: s.collected, o: s.opened, r: s.repaired, rp: s.rungsPlaced, k: s.kills, fw: s.inv.fireworks, done: s.complete, failed: s.failed };
+  return { i: s.index, sd: s.seed, e: s.elapsed, timeLimit: s.timeLimit, m: s.monster, c: s.collected, o: s.opened, r: s.repaired, rp: s.rungsPlaced, cl: s.climbed, k: s.kills, fw: s.inv.fireworks, pt: s.pitwallTrapOwner, pf: s.pitwallFallStarted, done: s.complete, failed: s.failed };
 }
 const union = (a: string[], b: string[]) => [...new Set([...a, ...b])];
 export function applySnapshot(s: Session, w: Snapshot) {
   if (w.i !== s.index || w.sd !== s.seed || !validTimeLimitSeconds(w.timeLimit)) return false;
   s.elapsed = w.e; s.timeLimit = w.timeLimit; s.collected = union(s.collected, w.c); s.opened = union(s.opened, w.o); s.inv.fireworks = w.fw;
+  s.pitwallTrapOwner = w.pt ?? null;
+  s.pitwallFallStarted = w.pf ?? null;
+  s.climbed ||= w.cl ?? false;
   s.rungsPlaced = Math.max(s.rungsPlaced, w.rp ?? 0, w.r ? 3 : 0);
   s.repaired ||= w.r || s.rungsPlaced >= 3; s.kills = w.k; s.failed = w.failed; if (w.done) s.complete = true;
   const jump = !s.monster.active || Math.hypot(w.m.x - s.monster.x, w.m.z - s.monster.z) > 6;
@@ -559,13 +638,14 @@ export function applySnapshot(s: Session, w: Snapshot) {
   if (s.kills.includes(s.me.id)) { s.dead = true; s.me.alive = false; s.hide = null; }
   return true;
 }
-export interface Claim { c: string[]; o: string[]; r: boolean; rp?: number; done: boolean }
-export function claim(s: Session): Claim { return { c: s.collected, o: s.opened, r: s.repaired, rp: s.rungsPlaced, done: s.complete }; }
+export interface Claim { c: string[]; o: string[]; r: boolean; rp?: number; cl?: boolean; done: boolean }
+export function claim(s: Session): Claim { return { c: s.collected, o: s.opened, r: s.repaired, rp: s.rungsPlaced, cl: s.climbed, done: s.complete }; }
 export function applyClaim(s: Session, k: Claim) {
   const known = new Set([...s.props.map((p) => p.id), ...s.desks.map((_, i) => `drawer-${i}`)]);
   const newFireworks = k.c.filter(id => !s.collected.includes(id) && s.props.some(p => p.id === id && p.kind === "firework")).length;
   s.collected = union(s.collected, k.c.filter((id) => known.has(id))); s.opened = union(s.opened, k.o.filter((id) => known.has(id)));
   s.inv.fireworks += newFireworks;
   s.rungsPlaced = Math.max(s.rungsPlaced, k.rp ?? 0, k.r ? 3 : 0);
-  s.repaired ||= !!k.r || s.rungsPlaced >= 3; if (k.done) s.complete = true;
+  s.repaired ||= !!k.r || s.rungsPlaced >= 3;
+  s.climbed ||= !!k.cl; if (k.done) s.complete = true;
 }

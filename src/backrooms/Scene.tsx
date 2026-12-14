@@ -6,7 +6,7 @@ import { useGLTF, useAnimations } from "@react-three/drei";
 import { USDLoader } from "three/examples/jsm/loaders/USDLoader.js";
 import { SkeletonUtils } from "three-stdlib";
 import { SIZE, WALL_H } from "@/game/maze";
-import { LEVELS, FIREWORK_EFFECT_SECONDS, usesCaptainClark, lightState, advanceSession, dropPose, nearby, nearThing, rungCount, visibleProp, type Session, type Controls, type Player } from "./rules";
+import { LEVELS, FIREWORK_EFFECT_SECONDS, PITWALL_TRAP_FALL_SECONDS, usesCaptainClark, lightState, advanceSession, dropPose, nearby, nearThing, rungCount, visibleProp, type Session, type Controls, type Player } from "./rules";
 import { colorToken, makeMaterials, type Materials } from "./materials";
 import entityModel from "@/assets/models/supplied-entity.glb.asset.json";
 import clarkRunningAsset from "@/assets/models/supplied-clark.glb.asset.json";
@@ -64,7 +64,7 @@ function MonsterModel({ url }: { url: string }) {
   return <primitive object={clone} />;
 }
 
-export interface Live { session: Session; controls: Controls; pitch: number; paused: boolean; use: boolean; touchX: number; touchY: number; shot?: number; punch?: number; inspect?: number; aiming?: boolean; unarmed?: boolean; heldItem?: ItemKind | null; fireworkThrow?: number }
+export interface Live { session: Session; controls: Controls; pitch: number; paused: boolean; use: boolean; touchX: number; touchY: number; touchJump?: boolean; shot?: number; punch?: number; aiming?: boolean; unarmed?: boolean; heldItem?: ItemKind | null; fireworkThrow?: number }
 function Architecture({ s, mats, revision }: { s: Session; mats: Materials; revision: number }) {
   const walls = useRef<THREE.InstancedMesh>(null), floors = useRef<THREE.InstancedMesh>(null), ceilings = useRef<THREE.InstancedMesh>(null);
   useLayoutEffect(() => {
@@ -196,8 +196,10 @@ function FireworkShape({ rotation }: { rotation: number }) {
   </group>;
 }
 
-function FireworkExplosion({ effect }: { effect: Session["explosions"][number] }) {
+function FireworkExplosion({ effect, session }: { effect: Session["explosions"][number]; session: Session }) {
   const mesh = useRef<THREE.Mesh>(null);
+  const light = useRef<THREE.PointLight>(null);
+  const y = Math.max(effect.y + .65, .9);
   const video = useMemo(() => {
     const element = document.createElement("video");
     element.src = fireworkVideoUrl; element.muted = true; element.loop = false; element.playsInline = true; element.preload = "auto";
@@ -217,13 +219,19 @@ function FireworkExplosion({ effect }: { effect: Session["explosions"][number] }
     return () => { video.pause(); video.removeAttribute("src"); video.load(); texture.dispose(); material.dispose(); };
   }, [video, texture, material]);
   useFrame(({ camera }) => {
-    if (!mesh.current) return;
-    mesh.current.quaternion.copy(camera.quaternion);
+    if (mesh.current) mesh.current.quaternion.copy(camera.quaternion);
     material.uniforms["fade"].value = video.ended ? 0 : Math.max(0, Math.min(1, (FIREWORK_EFFECT_SECONDS - effect.age) / .5));
+    if (light.current) {
+      const inDarkness = lightState(session.elapsed, session.timeLimit) === "dark";
+      light.current.intensity = inDarkness ? 24 * Math.max(0, 1 - effect.age / 1.75) : 0;
+    }
   });
-  return <mesh ref={mesh} position={[effect.x, Math.max(effect.y + .65, .9), effect.z]} renderOrder={20}>
-    <planeGeometry args={[4.5, 4.5]} /><primitive object={material} attach="material" />
-  </mesh>;
+  return <>
+    <pointLight ref={light} position={[effect.x, y, effect.z]} color="#ffb45c" intensity={0} distance={16} decay={2} />
+    <mesh ref={mesh} position={[effect.x, y, effect.z]} renderOrder={20}>
+      <planeGeometry args={[4.5, 4.5]} /><primitive object={material} attach="material" />
+    </mesh>
+  </>;
 }
 
 function FireworkEffects({ session }: { session: Session }) {
@@ -243,7 +251,7 @@ function FireworkEffects({ session }: { session: Session }) {
     }}>
       <FireworkModel size={.42} />
     </group>)}
-    {session.explosions.map(effect => <FireworkExplosion key={effect.id} effect={effect} />)}
+    {session.explosions.map(effect => <FireworkExplosion key={effect.id} effect={effect} session={session} />)}
   </>;
 }
 
@@ -295,7 +303,12 @@ function Scene({ live, revision, onInteraction, onEnd }: { live: Live; revision:
     camera.rotation.set(live.pitch, live.controls.yaw, 0, "YXZ");
     if (hand.current) { hand.current.position.copy(camera.position); hand.current.quaternion.copy(camera.quaternion); hand.current.rotateZ(bob * .6); }
     const lit = lightsLit(lightState(s.elapsed, s.timeLimit), s.elapsed);
-    if (entity.current) { entity.current.visible = s.monster.active; entity.current.position.set(s.monster.x, 0, s.monster.z); entity.current.rotation.y = usesCaptainClark(s) ? s.monster.yaw : Math.PI + Math.atan2(s.body.x - s.monster.x, s.body.z - s.monster.z); }
+    if (entity.current) {
+      const fall = s.pitwallFallStarted === null ? 0 : Math.min(1, Math.max(0, (s.elapsed - s.pitwallFallStarted) / PITWALL_TRAP_FALL_SECONDS));
+      entity.current.visible = s.monster.active;
+      entity.current.position.set(s.monster.x, -fall * 2.5, s.monster.z);
+      entity.current.rotation.y = usesCaptainClark(s) ? s.monster.yaw : Math.PI + Math.atan2(s.body.x - s.monster.x, s.body.z - s.monster.z);
+    }
     if (lamps.current) lamps.current.visible = lit;
     if (ambient.current) ambient.current.intensity = lit ? .55 : .1;
     if (s.dead && entity.current) {

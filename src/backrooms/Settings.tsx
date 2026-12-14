@@ -88,6 +88,18 @@ export function BackroomsSettingsPanel({ settings, saveError, onChange }: Props)
       onChange={(event) => updateSensitivity(Number(event.target.value))}
       className="mt-2 w-full accent-primary"
     />
+    <div className="mt-4 flex items-center justify-between gap-3 text-sm">
+      <span>Entity 3 jumpscare</span>
+      <Button
+        type="button"
+        variant="outline"
+        aria-label={`Entity 3 jumpscare: ${settings.jumpscareEnabled ? "on" : "off"}`}
+        aria-pressed={settings.jumpscareEnabled}
+        onClick={() => onChange({ ...settings, jumpscareEnabled: !settings.jumpscareEnabled })}
+      >
+        {settings.jumpscareEnabled ? "On" : "Off"}
+      </Button>
+    </div>
     <div className="mt-3 flex justify-between gap-2">
       <Button type="button" variant="outline" onClick={() => onChange(defaultBackroomsSettings())}>Reset</Button>
       {saveError && <p role="alert" className="text-sm text-destructive">Could not save settings. They will reset when you leave.</p>}

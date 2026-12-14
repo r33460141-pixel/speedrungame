@@ -64,7 +64,7 @@ export function moveSpeed(v: Voxels, p: Body, sprint: boolean) {
   return SPEED * (onPath(v, p) ? PATH_BOOST : 1) * (sprint ? SPRINT : 1);
 }
 
-export function stepBody(v: Voxels, p: Body, mx: number, mz: number, jump: boolean, dt: number, sprint = false, chests?: readonly ChestDef[]) {
+export function stepBody(v: Voxels, p: Body, mx: number, mz: number, jump: boolean, dt: number, sprint = false, chests?: readonly ChestDef[], jumpVelocity = JUMP_V) {
   if (dt <= 0) return;
   const length = Math.hypot(mx, mz);
   if (length > 1) { mx /= length; mz /= length; }
@@ -76,7 +76,7 @@ export function stepBody(v: Voxels, p: Body, mx: number, mz: number, jump: boole
     remaining -= h;
     p.jumpCooldown = Math.max(0, (p.jumpCooldown ?? 0) - h);
     if (jump && p.grounded && p.jumpCooldown === 0) {
-      p.vy = JUMP_V;
+      p.vy = jumpVelocity;
       p.jumpCooldown = JUMP_REPEAT_DELAY;
       if (sprint && length > 0) {
         p.vx = (p.vx ?? 0) + mx * SPRINT_JUMP_IMPULSE;

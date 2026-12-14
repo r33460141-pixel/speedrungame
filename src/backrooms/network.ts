@@ -48,12 +48,14 @@ export const snapshotSchema = z.object({
   timeLimit: z.number().refine(validTimeLimitSeconds).default(DEFAULT_TIME_LIMIT),
   i: z.number().int().min(0).max(7), sd: z.number().int().nonnegative(), e: z.number().min(0).max(100000), m: monsterSchema,
   c: z.array(z.string().max(40)).max(40), o: z.array(z.string().max(40)).max(40), r: z.boolean(),
-  rp: z.number().int().min(0).max(3).default(0),
-  k: z.array(z.string().max(24)).max(16), fw: z.number().int().min(0).max(64).default(0), done: z.boolean(), failed: z.boolean(),
+  rp: z.number().int().min(0).max(3).default(0), cl: z.boolean().default(false),
+  k: z.array(z.string().max(24)).max(16), fw: z.number().int().min(0).max(64).default(0),
+  pt: z.string().max(24).nullable().default(null), pf: z.number().min(0).max(100000).nullable().default(null),
+  done: z.boolean(), failed: z.boolean(),
 });
 const claimSchema = z.object({
   c: z.array(z.string().max(40)).max(40), o: z.array(z.string().max(40)).max(40),
-  r: z.boolean(), rp: z.number().int().min(0).max(3).default(0), done: z.boolean(),
+  r: z.boolean(), rp: z.number().int().min(0).max(3).default(0), cl: z.boolean().default(false), done: z.boolean(),
 });
 const levelSchema = z.object({ index: z.number().int().min(0).max(7), seed: z.number().int().nonnegative() });
 export const actionSchema = z.discriminatedUnion("kind", [
@@ -75,6 +77,7 @@ const effectSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("found"), id: z.string().max(24) }), z.object({ type: z.literal("missed"), id: z.string().max(24) }),
   z.object({ type: z.literal("firework-thrown"), projectile: fireworkProjectileSchema }),
   z.object({ type: z.literal("firework-exploded"), id: z.string().min(1).max(40), x: worldCoordinate, y: z.number().min(-10).max(20), z: worldCoordinate }),
+  z.object({ type: z.literal("pitwall-trap"), owner: z.string().min(1).max(24) }),
   z.object({ type: z.literal("player-stunned"), id: z.string().min(1).max(24), shooter: z.string().min(1).max(24) }),
 ]);
 const presenceSchema = z.object({
@@ -156,14 +159,21 @@ export class BackroomsRoom {
     this.emit();
   }
 
-  private connect(role: "host" | "guest", code: string, name: string, index: number, seed: number) {
+  private connect(role: "host" | "guest", code: string, name: string, index: number, seed: number): Promise<boolean> {
     this.leave();
     this.role = role; this.name = name.trim().slice(0, 14) || "Explorer"; this.index = index; this.seed = seed;
     this.view = { status: "connecting", code, roster: [], hostFound: role === "host", error: "" };
     this.emit();
-    const channel = supabase.channel(`backrooms-room-${code}`, {
-      config: { broadcast: { self: false }, presence: { key: this.id } },
-    });
+    let channel: RealtimeChannel;
+    try {
+      channel = supabase.channel(`backrooms-room-${code}`, {
+        config: { broadcast: { self: false }, presence: { key: this.id } },
+      });
+    } catch (error) {
+      this.view = { ...OFFLINE_VIEW, error: error instanceof Error ? error.message : "Could not create the room connection" };
+      this.emit();
+      return Promise.resolve(false);
+    }
     this.channel = channel;
     channel
       .on("broadcast", { event: "player" }, ({ payload }) => {
@@ -207,23 +217,55 @@ export class BackroomsRoom {
         if (this.role === "guest" && parsed.success) this.handlers.onEffect(parsed.data as GameEvent);
       })
       .on("presence", { event: "sync" }, () => this.syncPresence());
-    return new Promise<void>((resolve) => {
-      channel.subscribe((status) => {
-        if (status === "SUBSCRIBED") {
-          this.view.status = role;
-          this.emit();
-          void channel.track(this.presencePayload()).then(() => this.syncPresence());
-          if (role === "guest") {
-            this.hostTimer = setTimeout(() => {
-              if (!this.view.hostFound) { this.view.error = "No open room has that code yet"; this.emit(); }
-            }, 8000);
-          }
-          resolve();
-        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          this.view.error = "The room connection failed. Check the code and try again";
+    return new Promise<boolean>((resolve) => {
+      let settled = false, tracking = false;
+      let timeout: ReturnType<typeof setTimeout>;
+      const finish = (connected: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        resolve(connected);
+      };
+      const fail = (message: string) => {
+        if (this.channel === channel) {
+          if (this.hostTimer) clearTimeout(this.hostTimer);
+          this.hostTimer = null;
+          this.channel = null;
+          void supabase.removeChannel(channel);
+          this.view = { ...OFFLINE_VIEW, error: message };
           this.emit();
         }
-      });
+        finish(false);
+      };
+      timeout = setTimeout(() => fail("Room connection timed out. Check the connection and try again"), 15000);
+      try {
+        channel.subscribe((status) => {
+          if (status === "SUBSCRIBED") {
+            if (this.channel !== channel || tracking) { if (this.channel !== channel) finish(false); return; }
+            tracking = true;
+            this.view.status = role;
+            this.emit();
+            void channel.track(this.presencePayload()).then(() => {
+              if (this.channel !== channel) { finish(false); return; }
+              this.syncPresence();
+              if (role === "guest" && !this.view.hostFound) {
+                this.hostTimer = setTimeout(() => {
+                  if (!this.view.hostFound) fail("No open room has that code yet");
+                }, 8000);
+              }
+              finish(true);
+            }).catch((error: unknown) => {
+              fail(error instanceof Error ? error.message : "Could not publish room presence");
+            });
+          } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+            fail(status === "TIMED_OUT"
+              ? "Room connection timed out. Check the connection and try again"
+              : "The room connection failed. Check the connection and try again");
+          }
+        });
+      } catch (error) {
+        fail(error instanceof Error ? error.message : "Could not subscribe to the room");
+      }
     });
   }
 

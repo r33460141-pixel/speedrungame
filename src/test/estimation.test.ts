@@ -34,6 +34,11 @@ describe("mission estimation scoring", () => {
     expect(loadBoard("backrooms-level-0").map(e => e.name)).toEqual(["lobby"]);
     expect(loadBoard("backrooms-level-1")).toEqual([]);
   });
+  it("persists optional advancement and bonus points on leaderboard entries", () => {
+    const advanced: Entry = { ...entry("lobby", 240000, 225000), achievement: "Pitwall Ploy", bonusPoints: 500 };
+    expect(saveEntry(advanced, "backrooms-level-0")).toEqual([advanced]);
+    expect(loadBoard("backrooms-level-0")).toEqual([advanced]);
+  });
   it("keeps only the twenty most accurate runs", () => {
     expect(rankEntries(Array.from({ length: 25 }, (_, i) => entry(String(i), 225000 + i * 1000, 225000)))).toHaveLength(20);
   });

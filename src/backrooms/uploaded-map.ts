@@ -9,6 +9,10 @@ export const VENT_END = { x: MAP_LADDER.x, z: MAP_LADDER.z + 8 };
 export const MAP_KEY_SPOTS = [{ x: MAP_LADDER.x, z: MAP_LADDER.z + 4 }] as const;
 // Supplied door and frame at the far side of the pitfall corridor.
 export const MAP_EXIT = { x: 48.1, z: 36.9 };
+const PITWALL_BOUNDS = {
+  minX: MAP_EXIT.x - 12, maxX: MAP_EXIT.x + 12,
+  minZ: MAP_EXIT.z + 2, maxZ: MAP_EXIT.z + 24,
+};
 export function inVent(x: number, z: number) {
   return Math.abs(x - MAP_LADDER.x) < 1.1 && z >= MAP_LADDER.z && z <= VENT_END.z + 1;
 }
@@ -29,6 +33,12 @@ export function onMapFloor(x: number, z: number) {
     const c = (ax - cx) * (z - cz) - (az - cz) * (x - cx);
     return (a >= -1e-5 && b >= -1e-5 && c >= -1e-5) || (a <= 1e-5 && b <= 1e-5 && c <= 1e-5);
   });
+}
+export function isPitwallHole(x: number, z: number) {
+  if (x < PITWALL_BOUNDS.minX || x > PITWALL_BOUNDS.maxX ||
+      z < PITWALL_BOUNDS.minZ || z > PITWALL_BOUNDS.maxZ || onMapFloor(x, z)) return false;
+  return Number(onMapFloor(x - 1.25, z)) + Number(onMapFloor(x + 1.25, z)) +
+    Number(onMapFloor(x, z - 1.25)) + Number(onMapFloor(x, z + 1.25)) >= 2;
 }
 
 // Spatial bins keep the supplied thin walls exact without changing Classic physics.

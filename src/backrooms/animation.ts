@@ -17,7 +17,7 @@ export function clarkRunningClip(supplied: THREE.AnimationClip) {
 }
 export const GUN_CLIPS = {
   idle: "root|MC_X4_idle", walk: "root|MC_X4_walk_fwd_loop", run: "root|MC_X4_run_loop",
-  fire: "root|MC_X4_shoot", reload: "root|MC_X4_reload", inspect: "root|MC_X4_inspect",
+  fire: "root|MC_X4_shoot", reload: "root|MC_X4_reload",
 } as const;
 export function locomotionClip(moving: boolean, sprint: boolean, aiming: boolean) {
   return moving ? sprint && !aiming ? GUN_CLIPS.run : GUN_CLIPS.walk : GUN_CLIPS.idle;

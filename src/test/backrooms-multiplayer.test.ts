@@ -38,6 +38,14 @@ describe("Backrooms shared rooms", () => {
     expect(guest.inv.fireworks).toBe(2);
     expect(guest.rungsPlaced).toBe(1);
     expect(guest.repaired).toBe(false);
+    host.climbed = true;
+    expect(applySnapshot(guest, snapshot(host))).toBe(true);
+    expect(guest.climbed).toBe(true);
+    host.pitwallTrapOwner = host.me.id;
+    host.pitwallFallStarted = host.elapsed;
+    expect(applySnapshot(guest, snapshotSchema.parse(snapshot(host)))).toBe(true);
+    expect(guest.pitwallTrapOwner).toBe(host.me.id);
+    expect(guest.pitwallFallStarted).toBe(host.elapsed);
     host.rungsPlaced = 3; host.repaired = true;
     expect(applySnapshot(guest, snapshot(host))).toBe(true);
     expect(guest.rungsPlaced).toBe(3);
@@ -52,9 +60,10 @@ describe("Backrooms shared rooms", () => {
     expect(host.opened).toEqual(["drawer-1"]);
     expect(host.rungsPlaced).toBe(1);
     expect(host.repaired).toBe(false);
-    applyClaim(host, { c: [], o: [], r: true, done: false });
+    applyClaim(host, { c: [], o: [], r: true, cl: true, done: false });
     expect(host.repaired).toBe(true);
     expect(host.rungsPlaced).toBe(3);
+    expect(host.climbed).toBe(true);
   });
 
   it("allows quiet-minute scares without spawning the character", () => {

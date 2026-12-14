@@ -9,7 +9,6 @@ export const BACKROOMS_ACTIONS = [
   { id: "interact", label: "Use / interact" },
   { id: "inventory", label: "Inventory" },
   { id: "punch", label: "Punch" },
-  { id: "inspect", label: "Inspect hands" },
   { id: "fullscreen", label: "Fullscreen" },
 ] as const;
 
@@ -19,6 +18,7 @@ export type BackroomsBindings = Record<BackroomsAction, string>;
 export interface BackroomsSettings {
   binds: BackroomsBindings;
   sensitivity: number;
+  jumpscareEnabled: boolean;
 }
 
 export const DEFAULT_BACKROOMS_SETTINGS: BackroomsSettings = {
@@ -33,10 +33,10 @@ export const DEFAULT_BACKROOMS_SETTINGS: BackroomsSettings = {
     interact: "KeyQ",
     inventory: "KeyE",
     punch: "Mouse0",
-    inspect: "KeyV",
     fullscreen: "KeyF",
   },
   sensitivity: 1,
+  jumpscareEnabled: true,
 };
 
 const STORAGE_KEY = "backrooms-controls";
@@ -68,6 +68,9 @@ export function loadBackroomsSettings(): BackroomsSettings {
       sensitivity: typeof sensitivity === "number" && Number.isFinite(sensitivity) && sensitivity >= 0.25 && sensitivity <= 3
         ? sensitivity
         : DEFAULT_BACKROOMS_SETTINGS.sensitivity,
+      jumpscareEnabled: typeof stored.jumpscareEnabled === "boolean"
+        ? stored.jumpscareEnabled
+        : DEFAULT_BACKROOMS_SETTINGS.jumpscareEnabled,
     };
   } catch {
     return defaultBackroomsSettings();

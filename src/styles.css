@@ -252,3 +252,29 @@ canvas { image-rendering: pixelated; }
 .br-inventory-grid { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 5px; }
 .br-inventory-grid + .br-inventory-grid { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--br-slot); }
 .br-inventory-close { position: absolute; right: 0; top: -40px; color: var(--br-inventory-ink); background: var(--br-slot); border-radius: 4px; }
+.backrooms .br-ui-overlay {
+  background:
+    linear-gradient(90deg, color-mix(in oklab, var(--br-office-wall) 8%, transparent) 1px, transparent 1px) 0 0 / 28px 28px,
+    color-mix(in oklab, var(--hud) 88%, transparent);
+  backdrop-filter: blur(2px);
+}
+.backrooms .br-ui-window {
+  border: 1px solid color-mix(in oklab, var(--br-office-wall) 42%, var(--panel-edge));
+  border-left: 4px solid var(--br-key);
+  background: linear-gradient(160deg, color-mix(in oklab, var(--br-office-wall) 10%, var(--panel)), color-mix(in oklab, var(--hud) 96%, transparent));
+  box-shadow: 0 18px 56px color-mix(in oklab, var(--hud) 68%, transparent), inset 0 0 0 1px color-mix(in oklab, var(--br-light) 5%, transparent);
+}
+.backrooms .br-ui-window button {
+  border-color: color-mix(in oklab, var(--br-office-wall) 35%, var(--panel-edge));
+  background-color: color-mix(in oklab, var(--br-office-wall) 8%, var(--hud));
+  color: var(--foreground);
+}
+.backrooms .br-ui-window button:hover {
+  background-color: color-mix(in oklab, var(--br-office-wall) 18%, var(--hud));
+  border-color: color-mix(in oklab, var(--br-key) 65%, var(--panel-edge));
+}
+.backrooms .br-ui-card,
+.backrooms .br-ui-hud-panel {
+  border: 1px solid color-mix(in oklab, var(--br-office-wall) 32%, var(--panel-edge));
+  background: color-mix(in oklab, var(--hud) 88%, var(--br-office-wall));
+}

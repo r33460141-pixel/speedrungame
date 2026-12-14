@@ -49,18 +49,17 @@ function Fists({ live }: { live: Live }) {
     wrapper.position.set(0, FIST_HEIGHT, -FIST_DISTANCE); wrapper.rotation.y = Math.PI;
     return { wrapper, mixer, actions };
   }, [gltf]);
-  const state = useRef({ clip: "rig|Idle", punch: live.punch ?? 0, inspect: live.inspect ?? 0, once: "", left: 0 });
+  const state = useRef({ clip: "rig|Idle", punch: live.punch ?? 0, once: "", left: 0 });
   useFrame(({ gl, camera }, delta) => {
     gl.domElement.parentElement?.setAttribute("data-hand-ready", "1");
     model.wrapper.position.z = -fistDistance((camera as THREE.PerspectiveCamera).aspect);
     if (live.paused) return;
-    const dt = Math.min(delta, .05), nextPunch = live.punch ?? 0, nextInspect = live.inspect ?? 0;
+    const dt = Math.min(delta, .05), nextPunch = live.punch ?? 0;
     let restart = false;
     state.current.left = Math.max(0, state.current.left - dt);
-    if (state.current.punch !== nextPunch || state.current.inspect !== nextInspect) {
-      const punch = state.current.punch !== nextPunch;
-      state.current.punch = nextPunch; state.current.inspect = nextInspect;
-      state.current.once = punch ? nextPunch % 2 ? "rig|Punch" : "rig|Punch_2" : "rig|Inspect";
+    if (state.current.punch !== nextPunch) {
+      state.current.punch = nextPunch;
+      state.current.once = nextPunch % 2 ? "rig|Punch" : "rig|Punch_2";
       state.current.left = model.actions.get(state.current.once)?.getClip().duration ?? .7;
       restart = true;
     }
