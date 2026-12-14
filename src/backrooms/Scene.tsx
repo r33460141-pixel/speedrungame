@@ -6,7 +6,7 @@ import { useGLTF, useAnimations } from "@react-three/drei";
 import { USDLoader } from "three/examples/jsm/loaders/USDLoader.js";
 import { SkeletonUtils } from "three-stdlib";
 import { SIZE, WALL_H } from "@/game/maze";
-import { LEVELS, FIREWORK_EFFECT_SECONDS, PITWALL_TRAP_FALL_SECONDS, usesCaptainClark, lightState, advanceSession, dropPose, nearby, nearThing, rungCount, visibleProp, type Session, type Controls, type Player } from "./rules";
+import { LEVELS, PITWALL_TRAP_FALL_SECONDS, usesCaptainClark, lightState, advanceSession, dropPose, nearby, nearThing, rungCount, visibleProp, type Session, type Controls, type Player } from "./rules";
 import { colorToken, makeMaterials, type Materials } from "./materials";
 import entityModel from "@/assets/models/supplied-entity.glb.asset.json";
 import clarkRunningAsset from "@/assets/models/supplied-clark.glb.asset.json";
@@ -26,7 +26,6 @@ import { NearbyLights } from "./NearbyLights";
 import { preloadItemArtwork } from "./ItemArtwork";
 import { lightsLit } from "@/game/render-performance";
 import { FireworkModel, fireworkModelUrl } from "./FireworkModel";
-import fireworkVideoUrl from "@/assets/models/vecteezy_bomb-throw-explosion-animation-effect-on-green-screen_60569406.mp4?url";
 import type { ItemKind } from "./inventory";
 
 function FallbackCharacter({ monster = false }: { monster?: boolean }) {
@@ -196,61 +195,6 @@ function FireworkShape({ rotation }: { rotation: number }) {
   </group>;
 }
 
-function FireworkExplosion({ effect, session }: { effect: Session["explosions"][number]; session: Session }) {
-  const mesh = useRef<THREE.Mesh>(null), flash = useRef<THREE.Mesh>(null), smoke = useRef<THREE.Mesh>(null);
-  const light = useRef<THREE.PointLight>(null);
-  const y = Math.max(effect.y + .65, .9);
-  const video = useMemo(() => {
-    const element = document.createElement("video");
-    element.src = fireworkVideoUrl; element.muted = true; element.loop = false; element.playsInline = true; element.preload = "auto";
-    return element;
-  }, []);
-  const texture = useMemo(() => {
-    const result = new THREE.VideoTexture(video); result.colorSpace = THREE.SRGBColorSpace; return result;
-  }, [video]);
-  const material = useMemo(() => new THREE.ShaderMaterial({
-    uniforms: { map: { value: texture }, fade: { value: 1 } },
-    vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
-    fragmentShader: "uniform sampler2D map; uniform float fade; varying vec2 vUv; void main() { vec4 color = texture2D(map, vUv); float green = max(0.0, color.g - max(color.r, color.b)); float alpha = 1.0 - smoothstep(0.08, 0.24, green); gl_FragColor = vec4(color.rgb, color.a * alpha * fade); }",
-    transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
-  }), [texture]);
-  useEffect(() => {
-    void video.play().catch(error => console.error("Could not play the Backrooms firework animation", error));
-    return () => { video.pause(); video.removeAttribute("src"); video.load(); texture.dispose(); material.dispose(); };
-  }, [video, texture, material]);
-  useFrame(({ camera }) => {
-    if (mesh.current) mesh.current.quaternion.copy(camera.quaternion);
-    material.uniforms["fade"].value = video.ended ? 0 : Math.max(0, Math.min(1, (FIREWORK_EFFECT_SECONDS - effect.age) / .5));
-    const flashProgress = Math.max(0, 1 - effect.age / .35);
-    if (flash.current) {
-      flash.current.scale.setScalar(.2 + flashProgress * 1.4);
-      (flash.current.material as THREE.MeshBasicMaterial).opacity = flashProgress * .9;
-    }
-    const smokeProgress = Math.min(effect.age / 1.6, 1);
-    if (smoke.current) {
-      smoke.current.position.y = y + .25 + smokeProgress * .85;
-      smoke.current.scale.setScalar(.3 + smokeProgress * .9);
-      (smoke.current.material as THREE.MeshBasicMaterial).opacity = .5 * (1 - smokeProgress);
-    }
-    if (light.current) {
-      const inDarkness = lightState(session.elapsed, session.timeLimit) === "dark";
-      light.current.intensity = inDarkness ? 24 * Math.max(0, 1 - effect.age / 1.75) : 0;
-    }
-  });
-  return <>
-    <pointLight ref={light} position={[effect.x, y, effect.z]} color="#ffb45c" intensity={0} distance={16} decay={2} />
-    <mesh ref={flash} position={[effect.x, y, effect.z]} renderOrder={19}>
-      <sphereGeometry args={[.45, 12, 10]} /><meshBasicMaterial color="#ffb238" transparent opacity={.9} depthWrite={false} toneMapped={false} />
-    </mesh>
-    <mesh ref={mesh} position={[effect.x, y, effect.z]} renderOrder={20}>
-      <planeGeometry args={[4.5, 4.5]} /><primitive object={material} attach="material" />
-    </mesh>
-    <mesh ref={smoke} position={[effect.x, y + .25, effect.z]} renderOrder={21}>
-      <sphereGeometry args={[.42, 12, 10]} /><meshBasicMaterial color="#b9b7b0" transparent opacity={.5} depthWrite={false} />
-    </mesh>
-  </>;
-}
-
 function FireworkEffects({ session }: { session: Session }) {
   const projectiles = useRef(new Map<string, THREE.Group>());
   useFrame(() => {
@@ -268,7 +212,6 @@ function FireworkEffects({ session }: { session: Session }) {
     }}>
       <FireworkModel size={.42} />
     </group>)}
-    {session.explosions.map(effect => <FireworkExplosion key={effect.id} effect={effect} session={session} />)}
   </>;
 }
 
@@ -324,7 +267,7 @@ function Scene({ live, revision, onInteraction, onEnd }: { live: Live; revision:
       const fall = s.pitwallFallStarted === null ? 0 : Math.min(1, Math.max(0, (s.elapsed - s.pitwallFallStarted) / PITWALL_TRAP_FALL_SECONDS));
       entity.current.visible = s.monster.active;
       entity.current.position.set(s.monster.x, -fall * 2.5, s.monster.z);
-      entity.current.rotation.y = usesCaptainClark(s) ? s.monster.yaw : Math.PI + Math.atan2(s.body.x - s.monster.x, s.body.z - s.monster.z);
+      entity.current.rotation.y = usesCaptainClark(s) || s.monster.state === "investigate" ? s.monster.yaw : Math.PI + Math.atan2(s.body.x - s.monster.x, s.body.z - s.monster.z);
     }
     if (lamps.current) lamps.current.visible = lit;
     if (ambient.current) ambient.current.intensity = lit ? .55 : .1;

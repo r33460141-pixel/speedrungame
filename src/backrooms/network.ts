@@ -31,7 +31,7 @@ export const playerSchema = z.object({
 });
 const monsterSchema = z.object({
   x: worldCoordinate, z: worldCoordinate, yaw: z.number().min(-1000).max(1000),
-  active: z.boolean(), state: z.enum(["wander", "hunt", "peek", "stun"]), timer: z.number().min(-100).max(1000),
+  active: z.boolean(), state: z.enum(["wander", "hunt", "peek", "stun", "investigate"]), timer: z.number().min(-100).max(1000),
   tx: worldCoordinate, tz: worldCoordinate, memory: z.number().min(-100).max(1000),
   victim: z.string().max(24).nullable(), passed: z.array(z.string().max(24)).max(16),
   cycle: z.number().min(-1).max(100000),

@@ -41,7 +41,7 @@ export interface Prop { id: string; kind: "objective" | "rung" | "firework" | "l
 export interface Spot { x: number; z: number }
 export interface Player { id: string; name: string; x: number; y: number; z: number; yaw: number; alive: boolean; hide: string | null; moving: boolean; sprint: boolean; crouch: boolean }
 export interface Monster {
-  x: number; z: number; yaw: number; active: boolean; state: "wander" | "hunt" | "peek" | "stun"; timer: number; tx: number; tz: number;
+  x: number; z: number; yaw: number; active: boolean; state: "wander" | "hunt" | "peek" | "stun" | "investigate"; timer: number; tx: number; tz: number;
   memory: number; victim: string | null; passed: string[]; cycle: number; distracted: boolean;
   clarkHits: number; crouched: boolean;
 }
@@ -306,7 +306,8 @@ export function createFirework(s: Session, shooter: string, yaw: number, pitch: 
 function explodeFirework(s: Session, p: FireworkProjectile) {
   s.projectiles = s.projectiles.filter(projectile => projectile.id !== p.id);
   const m = s.monster, monsterDistance = Math.hypot(m.x - p.x, m.z - p.z);
-  m.tx = p.x; m.tz = p.z; m.memory = 8; m.distracted = true;
+  m.tx = p.x; m.tz = p.z; m.memory = 0; m.distracted = true;
+  if (m.state !== "stun") { m.state = "hunt"; m.timer = 0; }
   s.pitwallTrapTarget = s.index === 0 && m.active && !isPitwallHole(m.x, m.z) && isPitwallHole(p.x, p.z)
     ? { x: p.x, z: p.z, owner: p.owner, expiresAt: s.elapsed + 8 }
     : null;
@@ -487,15 +488,20 @@ export function stepWorld(s: Session, players: Player[], h: number) {
   const noise = s.noises.find((n) => dist(n) < n.r); s.noises.length = 0;
   const target = best ?? noise;
   const followingPitwallFirework = !!s.pitwallTrapTarget && m.distracted;
-  if (m.distracted) {
-    m.memory -= h;
-    if (m.memory <= 0 || Math.hypot(m.tx - m.x, m.tz - m.z) < .75) {
-      m.distracted = false; m.state = "wander"; m.timer = 0;
-    } else m.state = "hunt";
+  let investigating = m.state === "investigate";
+  if (investigating) {
+    m.timer -= h;
+    m.yaw = Math.atan2(m.tx - m.x, m.tz - m.z) + Math.sin(s.elapsed * 3.2) * .75;
+    if (m.timer <= 0) { m.distracted = false; m.state = "hunt"; m.memory = 0; investigating = false; }
   }
-  else if (target) { m.tx = target.x; m.tz = target.z; m.memory = phase >= 3 ? 10 : 6; m.state = "hunt"; }
-  else if (m.state === "hunt") { m.memory -= h; if (m.memory <= 0 || Math.hypot(m.tx - m.x, m.tz - m.z) < .6) { m.state = "wander"; m.timer = 0; } }
-  if (m.state === "wander") {
+  if (!investigating) {
+    if (m.distracted) {
+      if (Math.hypot(m.tx - m.x, m.tz - m.z) < .75) { m.state = "investigate"; m.timer = 3; investigating = true; }
+      else m.state = "hunt";
+    } else if (target) { m.tx = target.x; m.tz = target.z; m.memory = phase >= 3 ? 10 : 6; m.state = "hunt"; }
+    else if (m.state === "hunt") { m.memory -= h; if (m.memory <= 0 || Math.hypot(m.tx - m.x, m.tz - m.z) < .6) { m.state = "wander"; m.timer = 0; } }
+  }
+  if (!investigating && m.state === "wander") {
     const cycle = Math.floor((s.elapsed - s.timeLimit / 5 + 2.5) / 30);
     if (light === "dark" && m.cycle !== cycle && alive.every((p) => dist(p) > 18)) {
       // Lights out: it may reappear somewhere closer.
@@ -505,14 +511,16 @@ export function stepWorld(s: Session, players: Player[], h: number) {
     m.timer -= h;
     if (m.timer <= 0 || Math.hypot(m.tx - m.x, m.tz - m.z) < .6) { const at = spawnPoint(s, [], 0, 99); if (at) { m.tx = at.x; m.tz = at.z; } m.timer = 12; }
   }
-  const speed = ENTITY_HUNT_SPEED;
-  const next = route(s.vox, m.x, m.z, m.tx, m.tz, false);
-  const gx = next ? next.x + .5 : m.tx, gz = next ? next.z + .5 : m.tz;
-  const dx = gx - m.x, dz = gz - m.z, length = Math.hypot(dx, dz);
-  if (length > .02) {
-    const nx = m.x + dx / length * Math.min(length, speed * h), nz = m.z + dz / length * Math.min(length, speed * h);
-    if (next || !s.vox.get(Math.floor(nx), 0, Math.floor(nz))) { m.x = nx; m.z = nz; }
-    m.yaw = Math.atan2(dx, dz);
+  if (!investigating) {
+    const speed = ENTITY_HUNT_SPEED;
+    const next = route(s.vox, m.x, m.z, m.tx, m.tz, false);
+    const gx = next ? next.x + .5 : m.tx, gz = next ? next.z + .5 : m.tz;
+    const dx = gx - m.x, dz = gz - m.z, length = Math.hypot(dx, dz);
+    if (length > .02) {
+      const nx = m.x + dx / length * Math.min(length, speed * h), nz = m.z + dz / length * Math.min(length, speed * h);
+      if (next || !s.vox.get(Math.floor(nx), 0, Math.floor(nz))) { m.x = nx; m.z = nz; }
+      m.yaw = Math.atan2(dx, dz);
+    }
   }
   const trapTarget = s.pitwallTrapTarget;
   if (trapTarget) {
