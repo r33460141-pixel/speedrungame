@@ -15,7 +15,7 @@ import {
 import { audioLevel, gameSound, unlockAudio } from "./sound";
 import { isTypingTarget } from "./input";
 import { InventoryHud } from "./Inventory";
-import { INITIAL_HOTBAR, cycleSlot, hotbarIndex, swapSlots } from "./inventory";
+import { INITIAL_HOTBAR, cycleSlot, hotbarIndex, itemCount, itemName, swapSlots } from "./inventory";
 import { BackroomsSettingsPanel } from "./Settings";
 import {
   backroomsKeyName, loadBackroomsSettings, saveBackroomsSettings, type BackroomsSettings,
@@ -82,11 +82,21 @@ export function BackroomsGame() {
   const [slots, setSlots] = useState(() => [...INITIAL_HOTBAR, ...Array<null>(27).fill(null)]);
   const slotsRef = useRef(slots); slotsRef.current = slots;
   const [selected, setSelected] = useState(0);
+  const [selectedItemName, setSelectedItemName] = useState("");
+  const selectedItemNameTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const selectedRef = useRef(0);
-  const selectSlot = (index: number) => {
+  const selectSlot = (index: number, announce = true) => {
     selectedRef.current = index; setSelected(index);
-    live.current.heldItem = slotsRef.current[index] ?? null;
+    const kind = slotsRef.current[index] ?? null;
+    live.current.heldItem = kind;
     live.current.unarmed = true; live.current.aiming = false;
+    if (selectedItemNameTimer.current) clearTimeout(selectedItemNameTimer.current);
+    const name = announce && kind && itemCount(live.current.session, kind) > 0 ? itemName(live.current.session, kind) : "";
+    setSelectedItemName(name);
+    selectedItemNameTimer.current = name ? setTimeout(() => {
+      selectedItemNameTimer.current = null;
+      setSelectedItemName("");
+    }, 1000) : null;
   };
   const updateSettings = useCallback((next: BackroomsSettings) => {
     settingsRef.current = next;
@@ -139,7 +149,7 @@ export function BackroomsGame() {
   };
   const resetSession = (index: number, nextSeed: number, host: boolean, automatic = false) => {
     if (!automatic) release();
-    keys.current.clear(); setScare(false); setPlayerStunned(false); selectSlot(0); setInventoryOpen(false); inventoryRef.current = false; live.current.aiming = false;
+    keys.current.clear(); setScare(false); setPlayerStunned(false); selectSlot(0, false); setInventoryOpen(false); inventoryRef.current = false; live.current.aiming = false;
     run.current = null; resultRef.current = null; setResult(null); setReflection(null); setSaved(false); setBoard(null); setPrediction(""); predictionRef.current = "";
     const next = createSession(index, nextSeed, live.current.session.timeLimit); next.host = host;
     if (host) setTimeLimitInput(formatDurationInput(next.timeLimit));
@@ -351,7 +361,7 @@ export function BackroomsGame() {
       if (inventoryRef.current) { if (event.code === "Escape") toggleInventory(); return; }
       if (event.code === binds.inspect && !event.repeat) { inspectHands(); return; }
       const index = hotbarIndex(event.code);
-      if (index !== null) { selectSlot(index); return; }
+      if (index !== null) { if (!event.repeat) selectSlot(index); return; }
       if (Object.values(binds).includes(event.code) || ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.code)) event.preventDefault();
       if (event.code === binds.fullscreen && !event.repeat) { full(); return; }
       if (event.code === "Escape" && screenRef.current === "playing") { release(); setScreen("paused"); return; }
@@ -429,6 +439,7 @@ export function BackroomsGame() {
       removeEventListener("mouseup", mu); removeEventListener("contextmenu", contextMenu);
       clearInterval(timer); removeEventListener("keydown", kd); removeEventListener("keyup", ku); removeEventListener("mousemove", mm);
       removeEventListener("mousedown", md); removeEventListener("blur", blur); document.removeEventListener("pointerlockchange", lock);
+      if (selectedItemNameTimer.current) clearTimeout(selectedItemNameTimer.current);
       if (import.meta.env.DEV) delete (window as unknown as Record<string, unknown>)["__backrooms"];
     };
   }, []);
@@ -486,7 +497,7 @@ export function BackroomsGame() {
     {networked && <Button variant="ghost" size="sm" title="Copy room code" aria-label="Copy room code" onClick={() => void copyCode()} className="absolute bottom-20 right-3 z-30 font-mono">{copied ? <Check /> : <Copy />}{copied ? "Copied" : netView.code}</Button>}
 
     {screen === "playing" && <Button variant="ghost" size="icon" title="Inventory" aria-label="Inventory" onClick={toggleInventory} className="absolute right-3 top-16 z-30"><Backpack /></Button>}
-    {screen === "playing" && <InventoryHud session={s} slots={slots} selected={selected} onSelect={selectSlot} onSwap={moveSlot} onClose={toggleInventory} open={inventoryOpen} />}
+    {screen === "playing" && <InventoryHud session={s} slots={slots} selected={selected} selectedName={selectedItemName} onSelect={selectSlot} onSwap={moveSlot} onClose={toggleInventory} open={inventoryOpen} />}
     {screen !== "playing" && !(screen === "dead" && scare) && <div className="absolute inset-0 z-20 flex items-center justify-center overflow-y-auto bg-hud/75 p-4">
       <section className="my-auto w-full max-w-xl border-l-4 border-primary p-5 sm:p-7">
         {screen !== "paused" && screen !== "brief" && <>

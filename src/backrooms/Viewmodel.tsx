@@ -85,7 +85,7 @@ function HeldRung({ live }: { live: Live }) {
   useFrame(() => {
     if (group.current) group.current.visible = live.heldItem === "rung" && live.session.collected.some(id => id.startsWith("rung-"));
   });
-  return <group ref={group} position={[.28, .62, -.78]} rotation={[0, -.2, -.15]}>
+  return <group ref={group} position={[.28, .25, -.78]} rotation={[0, -.2, -.15]}>
     <mesh ref={mesh}><boxGeometry args={[.68, .09, .09]} /><meshStandardMaterial color={colorToken("wood")} depthTest depthWrite /></mesh>
   </group>;
 }
@@ -102,7 +102,7 @@ function HeldFirework({ live }: { live: Live }) {
     } else motion.current.age += Math.min(delta, .05);
     const t = Math.max(0, 1 - motion.current.age / .28);
     item.visible = live.heldItem === "firework" && live.session.inv.fireworks > 0;
-    item.position.set(.3 + t * .3, .7 + t * .12, -.78 - t * .55);
+    item.position.set(.3 + t * .3, .12 + t * .12, -.78 - t * .55);
     item.rotation.set(t * -.8, -.2, t * .35);
   });
   return <group ref={group}>

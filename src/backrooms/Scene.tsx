@@ -162,9 +162,11 @@ function Props({ s, mats }: { s: Session; mats: Materials }) {
         <ModelBoundary assetUrl={keyAsset.url} fallback={<KeyShape mats={mats} />}><Suspense fallback={<KeyShape mats={mats} />}><UploadedProp kind="key" /></Suspense></ModelBoundary>
       </> : <><Box at={[0, 0, 0]} size={[.55, .65, .16]} material={mats.metal} /><Box at={[0, .06, .1]} size={[.3, .35, .06]} material={mats.key} /></>)}
       {p.kind === "rung" && <Box at={[0, 0, 0]} size={[.75, .09, .09]} material={mats.wood} />}
-      {p.kind === "firework" && <ModelBoundary assetUrl={fireworkModelUrl} fallback={<FireworkShape />}>
-        <Suspense fallback={<FireworkShape />}><FireworkModel size={p.id.startsWith("drawer-loot-") ? .34 : .65} /></Suspense>
-      </ModelBoundary>}
+      {p.kind === "firework" && <group rotation-z={p.id.startsWith("firework-table-") ? Math.PI / 2 : 0}>
+        <ModelBoundary assetUrl={fireworkModelUrl} fallback={<FireworkShape rotation={p.id.startsWith("firework-table-") ? 0 : Math.PI / 2} />}>
+          <Suspense fallback={<FireworkShape rotation={p.id.startsWith("firework-table-") ? 0 : Math.PI / 2} />}><FireworkModel size={p.id.startsWith("drawer-loot-") ? .34 : .65} /></Suspense>
+        </ModelBoundary>
+      </group>}
       {p.kind === "ladder" && <Ladder repaired={s.repaired} rungsPlaced={s.rungsPlaced} mats={mats} />}
       {p.kind === "exit" && <>
         {s.index !== 0 && <Box at={[0, 1.15, .25]} size={[1.7, 2.3, .18]} material={mats.metal} />}
@@ -187,8 +189,8 @@ function Props({ s, mats }: { s: Session; mats: Materials }) {
   </group>;
 }
 
-function FireworkShape() {
-  return <group rotation-z={Math.PI / 2}>
+function FireworkShape({ rotation }: { rotation: number }) {
+  return <group rotation-z={rotation}>
     <mesh><cylinderGeometry args={[.1, .1, .55, 8]} /><meshStandardMaterial color="#a83232" /></mesh>
     <mesh position={[0, .3, 0]}><sphereGeometry args={[.07, 6, 4]} /><meshStandardMaterial color="#d5aa54" /></mesh>
   </group>;
@@ -219,8 +221,8 @@ function FireworkExplosion({ effect }: { effect: Session["explosions"][number] }
     mesh.current.quaternion.copy(camera.quaternion);
     material.uniforms["fade"].value = video.ended ? 0 : Math.max(0, Math.min(1, (FIREWORK_EFFECT_SECONDS - effect.age) / .5));
   });
-  return <mesh ref={mesh} position={[effect.x, effect.y, effect.z]} renderOrder={20}>
-    <planeGeometry args={[3.5, 3.5]} /><primitive object={material} attach="material" />
+  return <mesh ref={mesh} position={[effect.x, Math.max(effect.y + .65, .9), effect.z]} renderOrder={20}>
+    <planeGeometry args={[4.5, 4.5]} /><primitive object={material} attach="material" />
   </mesh>;
 }
 

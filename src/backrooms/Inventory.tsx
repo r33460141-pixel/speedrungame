@@ -6,11 +6,11 @@ import { type Session } from "./rules";
 import { ItemArtwork } from "./ItemArtwork";
 
 interface Props {
-  session: Session; slots: (ItemKind | null)[]; selected: number;
+  session: Session; slots: (ItemKind | null)[]; selected: number; selectedName: string;
   onSelect: (index: number) => void; onSwap: (from: number, to: number) => void;
   onClose: () => void; open: boolean;
 }
-export function InventoryHud({ session: s, slots, selected, onSelect, onSwap, onClose, open }: Props) {
+export function InventoryHud({ session: s, slots, selected, selectedName, onSelect, onSwap, onClose, open }: Props) {
   const dragged = useRef<number | null>(null);
   const slot = (kind: ItemKind | null, index: number, draggable = false) => {
     const count = kind ? itemCount(s, kind) : 0;
@@ -25,6 +25,9 @@ export function InventoryHud({ session: s, slots, selected, onSelect, onSwap, on
       onClick={() => { if (index < HOTBAR_SIZE) onSelect(index); }}>
       {kind && count > 0 && kind !== "fists" && <ItemArtwork kind={kind} />}
       {!open && kind && count > 0 && kind !== "fists" && <span className="br-stack">{count}</span>}
+      {!open && index === selected && selectedName && <span role="status" className="pointer-events-none absolute -top-8 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap border border-panel-edge bg-hud/90 px-2 py-1 font-mono text-xs text-foreground">
+        {selectedName}
+      </span>}
     </Button>;
   };
   return <>
