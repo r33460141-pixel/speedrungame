@@ -6,6 +6,7 @@ import { SkeletonUtils } from "three-stdlib";
 import fistsAsset from "@/assets/models/supplied-fists.glb.asset.json";
 import { colorToken } from "./materials";
 import { FIST_WIDTH, FIST_DISTANCE, FIST_HEIGHT, fistDistance } from "./animation";
+import { itemCount } from "./inventory";
 import { isMesh, visibleBounds, ARM_LENGTH_SCALE, ARM_THICKNESS_SCALE } from "./viewmodel-rig";
 import { FireworkModel } from "./FireworkModel";
 import type { Live } from "./Scene";
@@ -15,6 +16,8 @@ function prepareMesh(o: THREE.Mesh, sleeves: boolean) {
   const copy = (original: THREE.Material) => {
     if (sleeves) return new THREE.MeshStandardMaterial({ color: colorToken("suit"), roughness: .85, metalness: 0, depthTest: true, depthWrite: true });
     const material = original.clone(); material.depthTest = true; material.depthWrite = true;
+    if (material instanceof THREE.MeshStandardMaterial || material instanceof THREE.MeshPhongMaterial)
+      material.emissiveIntensity = Math.min(material.emissiveIntensity, .2);
     return material;
   };
   o.material = Array.isArray(o.material) ? o.material.map(copy) : copy(o.material);
@@ -82,9 +85,9 @@ function HeldRung({ live }: { live: Live }) {
   const group = useRef<THREE.Group>(null), mesh = useRef<THREE.Mesh>(null);
   useEffect(() => { mesh.current?.layers.set(1); }, []);
   useFrame(() => {
-    if (group.current) group.current.visible = live.heldItem === "rung" && live.session.collected.some(id => id.startsWith("rung-"));
+    if (group.current) group.current.visible = live.heldItem === "rung" && itemCount(live.session, "rung") > 0;
   });
-  return <group ref={group} position={[.28, .25, -.78]} rotation={[0, -.2, -.15]}>
+  return <group ref={group} position={[.22, -.2, -.52]} rotation={[0, -.2, Math.PI / 2 - .15]}>
     <mesh ref={mesh}><boxGeometry args={[.68, .09, .09]} /><meshStandardMaterial color={colorToken("wood")} depthTest depthWrite /></mesh>
   </group>;
 }
@@ -101,11 +104,11 @@ function HeldFirework({ live }: { live: Live }) {
     } else motion.current.age += Math.min(delta, .05);
     const t = Math.max(0, 1 - motion.current.age / .28);
     item.visible = live.heldItem === "firework" && live.session.inv.fireworks > 0;
-    item.position.set(.3 + t * .3, .12 + t * .12, -.78 - t * .55);
-    item.rotation.set(t * -.8, -.2, t * .35);
+    item.position.set(.22 + t * .28, -.2 + t * .1, -.52 - t * .48);
+    item.rotation.set(t * -.65, -.2, -.15 + t * .35);
   });
   return <group ref={group}>
-    <FireworkModel size={.43} layer={1} />
+    <FireworkModel size={.34} layer={1} />
   </group>;
 }
 

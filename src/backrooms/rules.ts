@@ -1,6 +1,6 @@
 import { rng, SIZE, WALL_H } from "@/game/maze";
 import { Voxels, stepBody, PLAYER_H, PLAYER_R, SPEED, SPRINT, type Body } from "@/game/sim";
-import { DESK_TOP, DRAWER_X, DRAWER_Y, TABLE_PARTS, drawerParts, overlapsFurniture, voxelCollision } from "./furniture";
+import { DESK_TOP, DRAWER_X, TABLE_PARTS, drawerParts, overlapsFurniture, voxelCollision } from "./furniture";
 import { MAP_TRANSFORM } from "./map-data";
 import { configureUploadedMap, isPitwallHole, MAP_START, MAP_KEY_SPOTS, MAP_LADDER, MAP_EXIT, VENT_FLOOR } from "./uploaded-map";
 import { DEFAULT_TIME_LIMIT, validTimeLimitSeconds } from "./timer";
@@ -11,7 +11,6 @@ export const PHASE_SECONDS = 60;
 export const ENTITY_HUNT_SPEED = SPEED * SPRINT;
 export const BACKROOMS_JUMP_V = 9.5;
 const BACKROOMS_WALK_JUMP_IMPULSE = 3.2;
-export const PITWALL_TRAP_ACHIEVEMENT = "Pitwall Ploy";
 export const PITWALL_TRAP_BONUS_POINTS = 500;
 export const PITWALL_TRAP_FALL_SECONDS = 1.25;
 const LADDER_CLIMB_SECONDS = VENT_FLOOR / 2.4;
@@ -159,8 +158,8 @@ export function createSession(index = 0, seed = 1, timeLimit = DEFAULT_TIME_LIMI
     const desk = session.desks[deskIndex];
     if (!desk) continue;
     session.props.push(
-      { id: `firework-table-${slot}`, kind: "firework", x: desk.x, y: DESK_TOP + .325, z: desk.z },
-      { id: `drawer-loot-${deskIndex}`, kind: "firework", x: desk.x + DRAWER_X, y: DRAWER_Y, z: desk.z + .65 },
+      { id: `firework-table-${slot}`, kind: "firework", x: desk.x, y: DESK_TOP + .08, z: desk.z },
+      { id: `drawer-loot-${deskIndex}`, kind: "firework", x: desk.x + DRAWER_X, y: .69, z: desk.z + .65 },
     );
   }
   const baseCollision = v.collisionAt;
@@ -215,7 +214,7 @@ export function dropPose(s: Session, p: Prop) {
   if (!p.id.startsWith("drawer-loot-")) return { x: p.x, y: p.y, z: p.z };
   const d = s.desks[Number(p.id.slice(12))];
   if (!d) return { x: p.x, y: p.y, z: p.z };
-  return { x: d.x + DRAWER_X, y: DRAWER_Y, z: d.z + .65 };
+  return { x: d.x + DRAWER_X, y: p.y, z: d.z + .65 };
 }
 export function nearby(s: Session) {
   return s.props.filter((p) => visibleProp(s, p)).find((p) => Math.hypot(p.x - s.body.x, p.z - s.body.z) < 2 && (Math.abs(p.y - s.body.y) < 2 || (p.kind === "ladder" && s.climbed && s.body.y >= VENT_FLOOR - .1)));
@@ -300,7 +299,7 @@ export function createFirework(s: Session, shooter: string, yaw: number, pitch: 
   s.inv.fireworks--;
   return {
     id: `fw-${s.seed}-${s.nextFireworkId++}`, owner: shooter,
-    x: player.x, y: player.y + (player.crouch ? .8 : 1.15), z: player.z,
+    x: player.x, y: player.y + (player.crouch ? .65 : .95), z: player.z,
     vx: fx * 12, vy: fy * 12 + 2.4, vz: fz * 12, age: 0,
   };
 }

@@ -6,7 +6,7 @@ import { BackroomsCanvas, type Live } from "./Scene";
 import {
   getLevel, applyClaim, applySnapshot, claim, createFirework, createSession, interact, LEVELS, LEVEL_IDS, completionScreen,
   nearby, nearThing, nextObjective, snapshot, stepSession, shouldShowEntity3Jumpscare,
-  playerIsStunned, PITWALL_TRAP_ACHIEVEMENT, PITWALL_TRAP_BONUS_POINTS, type GameEvent,
+  playerIsStunned, PITWALL_TRAP_BONUS_POINTS, type GameEvent,
 } from "./rules";
 import {
   BackroomsRoom, makeRoomCode, normalizeRoomCode, OFFLINE_VIEW, ROOM_CODE_LENGTH,
@@ -204,7 +204,7 @@ export function BackroomsGame() {
         estimateMs: run.current.estimateMs,
         timeMs: Math.max(0, current.elapsed - run.current.startedElapsed) * 1000,
         at: Date.now(),
-        ...(earnedPitwallTrap ? { achievement: PITWALL_TRAP_ACHIEVEMENT, bonusPoints: PITWALL_TRAP_BONUS_POINTS } : {}),
+        ...(earnedPitwallTrap ? { bonusPoints: PITWALL_TRAP_BONUS_POINTS } : {}),
       };
       setReflection(createReflection(run.current.activity, run.current.estimateMs));
       if (!resultRef.current) {
@@ -249,10 +249,10 @@ export function BackroomsGame() {
     }
     if (event.type === "pitwall-trap") {
       setMessage(event.owner === current.me.id
-        ? `Achievement unlocked: ${PITWALL_TRAP_ACHIEVEMENT} · +${PITWALL_TRAP_BONUS_POINTS} points`
-        : "The horror character followed a firework into the pitwall");
+        ? `You earned ${PITWALL_TRAP_BONUS_POINTS} bonus points on the leaderboard`
+        : "The horror character followed a firework into a pitfall");
     }
-    if (event.type === "player-stunned" && event.id === current.me.id) {
+    if (event.type === "player-stunned" && event.id === current.me.id && event.shooter !== current.me.id) {
       current.playerStunUntil = Math.max(current.playerStunUntil, Date.now() + 5000);
       current.body.vx = current.body.vz = 0;
       current.me.moving = current.me.sprint = false;
@@ -548,7 +548,7 @@ export function BackroomsGame() {
                 : s.index === 7
                   ? "Run straight for the exit. The hunt is already underway, so keep moving and avoid obstacles."
                   : `Find the ${level.required} ${level.item.toLowerCase()}s, then reach and open the exit.`}</p>
-              {s.index === 0 && <p><strong className="text-foreground">Optional advancement:</strong> In the pitwall area before the exit, throw a firework through a pit hole and lure the horror character into it. Earn {PITWALL_TRAP_ACHIEVEMENT} and {PITWALL_TRAP_BONUS_POINTS} bonus points when it follows the firework in.</p>}
+              {s.index === 0 && <p><strong className="text-foreground">Optional advancement:</strong> In the pitfall area before the exit, throw a firework through a pit hole and lure the horror character into it to earn {PITWALL_TRAP_BONUS_POINTS} bonus points on the leaderboard.</p>}
               <p><strong className="text-foreground">Stay alive:</strong> Watch the phase and timer at the top of the screen—the hunt gets more dangerous as time runs out. Crouch to move quietly and improve your chance of being missed. On touch devices, use the on-screen movement, Jump and Use buttons.</p>
             </div>
           </div>
@@ -563,7 +563,7 @@ export function BackroomsGame() {
         {(screen === "finished" || screen === "escaped" || screen === "timeout") && result && <div className="mt-3 font-mono text-xl">
           <p>Predicted · {formatTime(result.estimateMs)}</p><p>Actual · {formatTime(result.timeMs)}</p>
           <p className="text-primary">Estimation delta · {formatTime(estimationDelta(result))}</p>
-          {result.achievement && <p className="text-primary">{result.achievement} · +{result.bonusPoints ?? 0} bonus points</p>}
+          {result.bonusPoints !== undefined && <p className="text-primary">+{result.bonusPoints} bonus points on the leaderboard</p>}
           {(screen === "finished" || screen === "escaped") && <Button className="mt-3" disabled={saved} onClick={() => { setBoard(saveEntry(result, `backrooms-level-${s.index}`)); setSaved(true); }}>{saved ? "Score saved" : "Save accuracy score"}</Button>}
           {board && <AccuracyBoard list={board} />}
         </div>}

@@ -162,9 +162,9 @@ function Props({ s, mats }: { s: Session; mats: Materials }) {
         <ModelBoundary assetUrl={keyAsset.url} fallback={<KeyShape mats={mats} />}><Suspense fallback={<KeyShape mats={mats} />}><UploadedProp kind="key" /></Suspense></ModelBoundary>
       </> : <><Box at={[0, 0, 0]} size={[.55, .65, .16]} material={mats.metal} /><Box at={[0, .06, .1]} size={[.3, .35, .06]} material={mats.key} /></>)}
       {p.kind === "rung" && <Box at={[0, 0, 0]} size={[.75, .09, .09]} material={mats.wood} />}
-      {p.kind === "firework" && <group rotation-z={p.id.startsWith("firework-table-") ? Math.PI / 2 : 0}>
-        <ModelBoundary assetUrl={fireworkModelUrl} fallback={<FireworkShape rotation={p.id.startsWith("firework-table-") ? 0 : Math.PI / 2} />}>
-          <Suspense fallback={<FireworkShape rotation={p.id.startsWith("firework-table-") ? 0 : Math.PI / 2} />}><FireworkModel size={p.id.startsWith("drawer-loot-") ? .34 : .65} /></Suspense>
+      {p.kind === "firework" && <group rotation-z={Math.PI / 2}>
+        <ModelBoundary assetUrl={fireworkModelUrl} fallback={<FireworkShape rotation={0} />}>
+          <Suspense fallback={<FireworkShape rotation={0} />}><FireworkModel size={p.id.startsWith("drawer-loot-") ? .34 : .65} /></Suspense>
         </ModelBoundary>
       </group>}
       {p.kind === "ladder" && <Ladder repaired={s.repaired} rungsPlaced={s.rungsPlaced} mats={mats} />}

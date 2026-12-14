@@ -5,8 +5,8 @@ export function AccuracyBoard({ list }: { list: Entry[] }) {
   return <div className="mt-4 overflow-x-auto">
     <p className="font-mono text-lg text-muted-foreground">Estimation accuracy · lowest |Predicted − Actual| wins. Ties keep the earlier run first. Optional advancements add bonus points.</p>
     <table className="mt-2 w-full font-mono text-lg">
-      <thead className="text-muted-foreground"><tr><th className="text-left">#</th><th className="text-left">Name</th><th>Predicted</th><th>Actual</th><th>Delta</th><th>Achievement</th><th>Bonus points</th></tr></thead>
-      <tbody>{rankEntries(list).map((e, i) => <tr key={`${e.at}-${i}`}><td>{i + 1}</td><td>{e.name}</td><td className="text-center">{formatTime(e.estimateMs)}</td><td className="text-center">{formatTime(e.timeMs)}</td><td className="text-center text-primary">{formatTime(estimationDelta(e))}</td><td className="text-center">{e.achievement ?? "—"}</td><td className="text-center">{e.bonusPoints ?? 0}</td></tr>)}</tbody>
+      <thead className="text-muted-foreground"><tr><th className="text-left">#</th><th className="text-left">Name</th><th>Predicted</th><th>Actual</th><th>Delta</th><th>Bonus points</th></tr></thead>
+      <tbody>{rankEntries(list).map((e, i) => <tr key={`${e.at}-${i}`}><td>{i + 1}</td><td>{e.name}</td><td className="text-center">{formatTime(e.estimateMs)}</td><td className="text-center">{formatTime(e.timeMs)}</td><td className="text-center text-primary">{formatTime(estimationDelta(e))}</td><td className="text-center">{e.bonusPoints ?? 0}</td></tr>)}</tbody>
     </table>
   </div>;
 }

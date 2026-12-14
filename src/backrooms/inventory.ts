@@ -9,7 +9,7 @@ export function itemCount(s: Session, kind: ItemKind) {
   switch (kind) {
     case "fists": return 1;
     case "objective": return objectiveCount(s);
-    case "rung": return rungCount(s);
+    case "rung": return Math.max(0, rungCount(s) - s.rungsPlaced);
     case "firework": return s.inv.fireworks;
   }
 }
