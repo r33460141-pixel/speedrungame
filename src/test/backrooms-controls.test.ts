@@ -41,7 +41,7 @@ describe("Backrooms requested controls and escape", () => {
     const s = createSession();
     s.collected = ["rung-0", "rung-1", "rung-2"];
     Object.assign(s.body, MAP_LADDER);
-    interact(s); interact(s);
+    interact(s); interact(s); interact(s); interact(s);
     expect(s.body.y).toBe(VENT_FLOOR);
     expect(VENT_FLOOR).toBeGreaterThan(6.65);
     expect(collides(s.vox, MAP_LADDER.x, VENT_FLOOR, MAP_LADDER.z + 2)).toBe(false);

@@ -5,7 +5,7 @@ import { ArrowLeft, Expand, Play, RotateCcw, Copy, Check, LogOut, Backpack } fro
 import { BackroomsCanvas, type Live } from "./Scene";
 import {
   getLevel, applyClaim, applySnapshot, claim, createFirework, createSession, interact, LEVELS, LEVEL_IDS, completionScreen,
-  objectiveCount, phaseAt, rungCount, snapshot, stepSession,
+  nearby, nearThing, objectiveCount, phaseAt, snapshot, stepSession,
   playerIsStunned, type GameEvent,
 } from "./rules";
 import {
@@ -26,11 +26,26 @@ import { loadBoard, saveEntry, parsePrediction, estimationDelta, type Entry } fr
 import { AccuracyBoard, PredictionInput } from "@/game/Estimation";
 import { formatTime } from "@/game/rules";
 import { parseTime } from "@/game/time";
+import { createReflection, type ActivityBreakdown } from "./reflection";
 
 const PHASE_NAMES = ["Sound tracking", "Scent tracking", "Heightened aggression", "Full pursuit", "Final hunt"];
+const REFLECTION_COLORS = ["bg-primary", "bg-secondary", "bg-destructive"];
 const inputClass = "min-w-0 border border-panel-edge bg-hud px-3 py-2 font-mono text-xl text-foreground outline-none placeholder:text-muted-foreground focus:border-primary";
 const formatDurationInput = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-const worldSignature = (s: ReturnType<typeof createSession>) => JSON.stringify([s.collected, s.opened, s.repaired, s.kills, s.inv.fireworks, s.projectiles.map(p => p.id), s.explosions.map(e => e.id), s.complete, s.failed]);
+const worldSignature = (s: ReturnType<typeof createSession>) => JSON.stringify([s.collected, s.opened, s.rungsPlaced, s.repaired, s.kills, s.inv.fireworks, s.projectiles.map(p => p.id), s.explosions.map(e => e.id), s.complete, s.failed]);
+type RunState = {
+  estimateMs: number;
+  startedElapsed: number;
+  lastElapsed: number;
+  activity: ActivityBreakdown;
+  visited: Set<string>;
+  lastTile: string;
+};
+const formatDurationShort = (seconds: number) => {
+  const value = Math.round(Math.abs(seconds));
+  return value < 60 ? `${value}s` : `${Math.floor(value / 60)}m ${String(value % 60).padStart(2, "0")}s`;
+};
+const formatSignedDuration = (seconds: number) => `${seconds > 0 ? "+" : seconds < 0 ? "-" : ""}${formatDurationShort(seconds)}`;
 
 export function BackroomsGame() {
   const seed = useRef(Math.floor(Math.random() * 1000000));
@@ -39,14 +54,15 @@ export function BackroomsGame() {
   const root = useRef<HTMLDivElement>(null), keys = useRef(new Set<string>());
   const roomRef = useRef<BackroomsRoom | null>(null), screenRef = useRef("brief"), playerNameRef = useRef("Explorer");
   const scareTimer = useRef<ReturnType<typeof setTimeout> | null>(null), claimTick = useRef(0), lastWorld = useRef("");
-  const [revision, bump] = useState(0), [screen, setScreen] = useState<"brief" | "playing" | "paused" | "dead" | "escaped" | "finished">("brief");
+  const [revision, bump] = useState(0), [screen, setScreen] = useState<"brief" | "playing" | "paused" | "dead" | "timeout" | "escaped" | "finished">("brief");
   const [snapshotState, setSnapshotState] = useState({ elapsed: 0, phase: 1, timeLimit: DEFAULT_TIME_LIMIT }), [message, setMessage] = useState("");
   const [timeLimitInput, setTimeLimitInput] = useState(formatDurationInput(DEFAULT_TIME_LIMIT));
   const [prediction, setPrediction] = useState("");
   const predictionRef = useRef(prediction); predictionRef.current = prediction;
-  const run = useRef<{ estimateMs: number; startedElapsed: number } | null>(null);
+  const run = useRef<RunState | null>(null);
   const resultRef = useRef<Entry | null>(null);
   const [result, setResult] = useState<Entry | null>(null), [board, setBoard] = useState<Entry[] | null>(null), [saved, setSaved] = useState(false);
+  const [reflection, setReflection] = useState<ReturnType<typeof createReflection> | null>(null);
   const predictedMs = parsePrediction(prediction);
   const timeLimitMs = parseTime(timeLimitInput);
   const validTimeLimit = timeLimitMs !== null;
@@ -109,7 +125,12 @@ export function BackroomsGame() {
     if (screenRef.current === "brief") {
       const estimateMs = parsePrediction(predictionRef.current);
       if (estimateMs === null) return;
-      run.current = { estimateMs, startedElapsed: live.current.session.elapsed };
+      const current = live.current.session, tile = `${Math.floor(current.body.x)},${Math.floor(current.body.z)}`;
+      run.current = {
+        estimateMs, startedElapsed: current.elapsed, lastElapsed: current.elapsed,
+        activity: { exploration: 0, puzzle: 0, backtracking: 0 },
+        visited: new Set([tile]), lastTile: tile,
+      };
     }
     setInventoryOpen(false); inventoryRef.current = false;
     setSettingsOpen(false);
@@ -119,7 +140,7 @@ export function BackroomsGame() {
   const resetSession = (index: number, nextSeed: number, host: boolean, automatic = false) => {
     if (!automatic) release();
     keys.current.clear(); setScare(false); setPlayerStunned(false); selectSlot(0); setInventoryOpen(false); inventoryRef.current = false; live.current.aiming = false;
-    run.current = null; resultRef.current = null; setResult(null); setSaved(false); setBoard(null); setPrediction(""); predictionRef.current = "";
+    run.current = null; resultRef.current = null; setResult(null); setReflection(null); setSaved(false); setBoard(null); setPrediction(""); predictionRef.current = "";
     const next = createSession(index, nextSeed, live.current.session.timeLimit); next.host = host;
     if (host) setTimeLimitInput(formatDurationInput(next.timeLimit));
     next.me.id = roomRef.current?.id ?? "local"; next.me.name = host && !roomRef.current ? "You" : playerNameRef.current;
@@ -145,12 +166,33 @@ export function BackroomsGame() {
       setMessage(text); if (!current.host) roomRef.current?.sendClaim(claim(current)); bump((n) => n + 1);
     }
   };
+  const trackActivity = (current: ReturnType<typeof createSession>, activeRun: RunState) => {
+    const elapsed = Math.max(activeRun.lastElapsed, current.elapsed);
+    const delta = elapsed - activeRun.lastElapsed;
+    activeRun.lastElapsed = elapsed;
+    if (delta <= 0) return;
+    const tile = `${Math.floor(current.body.x)},${Math.floor(current.body.z)}`;
+    const changedTile = tile !== activeRun.lastTile;
+    const revisiting = changedTile && activeRun.visited.has(tile);
+    if (current.hide || (current.me.moving && revisiting)) activeRun.activity.backtracking += delta;
+    else if (!current.me.moving && (nearby(current) || nearThing(current))) activeRun.activity.puzzle += delta;
+    else activeRun.activity.exploration += delta;
+    if (current.me.moving && changedTile) {
+      activeRun.visited.add(tile);
+      activeRun.lastTile = tile;
+    }
+  };
   const end = () => {
     const current = live.current.session;
     if (!current.dead && !current.complete && !current.failed) return;
-    if (current.complete && !current.dead && !current.failed && run.current && !resultRef.current) {
+    const reflectionEligible = !current.dead && (current.complete || current.failed);
+    if (reflectionEligible && run.current) {
+      trackActivity(current, run.current);
       const entry = { name: playerNameRef.current.trim() || "Explorer", estimateMs: run.current.estimateMs, timeMs: Math.max(0, current.elapsed - run.current.startedElapsed) * 1000, at: Date.now() };
-      resultRef.current = entry; setResult(entry);
+      setReflection(createReflection(run.current.activity, run.current.estimateMs));
+      if (!resultRef.current) {
+        resultRef.current = entry; setResult(entry);
+      }
     }
     if (isNetworked()) {
       keys.current.clear(); live.current.controls.forward = live.current.controls.strafe = 0; live.current.paused = false;
@@ -262,7 +304,7 @@ export function BackroomsGame() {
       onPlayers: (players) => { live.current.session.others = players; },
       onHost: ({ index, seed: hostSeed }) => {
         const current = live.current.session;
-        if (current.index !== index || current.seed !== hostSeed || current.host) resetSession(index, hostSeed, false, current.index !== index && ["playing", "escaped", "paused", "dead"].includes(screenRef.current));
+        if (current.index !== index || current.seed !== hostSeed || current.host) resetSession(index, hostSeed, false, current.index !== index && ["playing", "escaped", "paused", "dead", "timeout"].includes(screenRef.current));
         setMessage("Room found. Enter when you are ready");
       },
       onHostGone: () => { live.current.paused = true; setScreen("brief"); screenRef.current = "brief"; },
@@ -279,7 +321,7 @@ export function BackroomsGame() {
       },
       onLevel: (index, levelSeed) => {
         const current = live.current.session;
-        if (current.index !== index || current.seed !== levelSeed) resetSession(index, levelSeed, false, ["playing", "escaped", "paused", "dead"].includes(screenRef.current));
+        if (current.index !== index || current.seed !== levelSeed) resetSession(index, levelSeed, false, ["playing", "escaped", "paused", "dead", "timeout"].includes(screenRef.current));
       },
       onAction: (action) => {
         if (action.kind !== "firework") return;
@@ -353,6 +395,7 @@ export function BackroomsGame() {
     const timer = setInterval(() => {
       const current = live.current.session;
       syncControls();
+      if (run.current && !current.dead && !current.complete && !current.failed) trackActivity(current, run.current);
       setPlayerStunned(playerIsStunned(current));
       setSnapshotState(previous => Math.floor(previous.elapsed) === Math.floor(current.elapsed) && previous.phase === phaseAt(current.elapsed, current.timeLimit) && previous.timeLimit === current.timeLimit
         ? previous : { elapsed: current.elapsed, phase: phaseAt(current.elapsed, current.timeLimit), timeLimit: current.timeLimit });
@@ -376,7 +419,7 @@ export function BackroomsGame() {
         get animation() { return { punch: live.current.punch, inspect: live.current.inspect, aiming: live.current.aiming }; },
         interact: () => { const current = live.current.session, text = interact(current); if (!current.host) roomRef.current?.sendClaim(claim(current)); setMessage(text); bump((n) => n + 1); if (current.complete) endRef.current(); return text; },
         goToLevel: loadLevel,
-        sim: (seconds: number) => { for (let t = 0; t < seconds; t += .05) stepSession(live.current.session, live.current.controls, .05); bump((n) => n + 1); if (live.current.session.dead || live.current.session.complete) endRef.current(); },
+        sim: (seconds: number) => { for (let t = 0; t < seconds; t += .05) stepSession(live.current.session, live.current.controls, .05); bump((n) => n + 1); if (live.current.session.dead || live.current.session.complete || live.current.session.failed) endRef.current(); },
       };
       Object.assign(window, { __backrooms: debug });
       const index = LEVEL_IDS.indexOf(new URLSearchParams(location.search).get("level") as typeof LEVEL_IDS[number]); if (index > 0) loadLevel(index);
@@ -448,7 +491,7 @@ export function BackroomsGame() {
       <section className="my-auto w-full max-w-xl border-l-4 border-primary p-5 sm:p-7">
         {screen !== "paused" && screen !== "brief" && <>
           <p className="font-mono text-xs text-primary">SPEEDRUN / THE BACKROOMS</p>
-          <h1 className="mt-3 font-mono text-2xl">{screen === "dead" ? "You were found" : screen === "finished" ? "Reality restored" : "Level escaped"}</h1>
+          <h1 className="mt-3 font-mono text-2xl">{screen === "dead" ? "You were found" : screen === "timeout" ? "Time is up" : screen === "finished" ? "Reality restored" : "Level escaped"}</h1>
           <h2 className="mt-1 font-mono text-2xl text-primary">{level.name}</h2>
         </>}
         {(screen === "brief" || screen === "paused") && <>
@@ -465,7 +508,7 @@ export function BackroomsGame() {
               <p><strong className="text-foreground">Controls:</strong> Move with your configured keys (WASD by default; arrow keys also work), look with the mouse, and use Controls &amp; sensitivity to change your keybinds or mouse sensitivity. Press {backroomsKeyName(settings.binds.interact)} near an item or mechanism to use it; press {backroomsKeyName(settings.binds.inventory)} for inventory; Escape pauses.</p>
               <p><strong className="text-foreground">Fireworks:</strong> Pick one up from a desk or drawer, select it in your hotbar, then press {backroomsKeyName(settings.binds.punch)} to throw it. The blast stuns nearby players and the horror character for five seconds and distracts the character.</p>
               <p><strong className="text-foreground">Your objective:</strong> {s.index === 0
-                ? `Find all 3 ladder rungs and use ${backroomsKeyName(settings.binds.interact)} at the ladder to repair it, then use it again to climb into the vent. Find the key there, return down the ladder, and unlock the door beyond the pitfalls.`
+                ? `Find the ladder rungs and use ${backroomsKeyName(settings.binds.interact)} at the ladder to place them one at a time. Once all 3 are in place, use it again to climb into the vent. Find the key there, return down the ladder, and unlock the door beyond the pitfalls.`
                 : s.index === 7
                   ? "Run straight for the exit. The hunt is already underway, so keep moving and avoid obstacles."
                   : `Find the ${level.required} ${level.item.toLowerCase()}s, then reach and open the exit.`}</p>
@@ -476,14 +519,42 @@ export function BackroomsGame() {
           {settingsOpen && <BackroomsSettingsPanel settings={settings} saveError={settingsSaveError} onChange={updateSettings} />}
         </>}
         {screen === "dead" && <p className="mt-3 font-mono text-xl">{networked && !isHost ? "The host can restart the level. Watch the room or leave while you wait." : "Keep moving when the lights fail. Sprint between corridors and plan your escape route."}</p>}
+        {screen === "timeout" && <p className="mt-3 font-mono text-xl">{networked && !isHost ? "The time limit expired. Wait for the host to restart or leave the room." : "The time limit expired before you escaped. Review your run and try a different route."}</p>}
         {screen === "escaped" && <p className="mt-3 font-mono text-xl">{s.index === 0 ? "You repaired the ladder and slipped through the wall." : "The exit leads deeper into the Backrooms."} {networked && !isHost ? "Waiting for the host to open the next level." : `Next: Level ${LEVELS[s.index + 1]?.id}.`}</p>}
         {screen === "finished" && <p className="mt-3 font-mono text-xl">{s.index === 0 ? "You found the vent key and opened the door beyond the pitfalls. You made it out." : "All eight levels escaped. You made it out."}</p>}
 
-        {(screen === "finished" || screen === "escaped") && result && <div className="mt-3 font-mono text-xl">
+        {(screen === "finished" || screen === "escaped" || screen === "timeout") && result && <div className="mt-3 font-mono text-xl">
           <p>Predicted · {formatTime(result.estimateMs)}</p><p>Actual · {formatTime(result.timeMs)}</p>
           <p className="text-primary">Estimation delta · {formatTime(estimationDelta(result))}</p>
-          <Button className="mt-3" disabled={saved} onClick={() => { setBoard(saveEntry(result, `backrooms-level-${s.index}`)); setSaved(true); }}>{saved ? "Score saved" : "Save accuracy score"}</Button>
+          {(screen === "finished" || screen === "escaped") && <Button className="mt-3" disabled={saved} onClick={() => { setBoard(saveEntry(result, `backrooms-level-${s.index}`)); setSaved(true); }}>{saved ? "Score saved" : "Save accuracy score"}</Button>}
           {board && <AccuracyBoard list={board} />}
+        </div>}
+
+        {reflection && (screen === "finished" || screen === "escaped" || screen === "timeout") && <div className="mt-5 border-y border-panel-edge py-4 font-mono">
+          <h2 className="text-xl text-primary">Round reflection</h2>
+          <h3 className="mt-2 text-lg">Time breakdown · actual play timeline</h3>
+          <p className="mt-1 text-sm text-muted-foreground">Activity is inferred from movement, revisited routes or hiding, and time stopped near an interactable.</p>
+          <div className="mt-3 flex h-6 overflow-hidden border border-panel-edge" role="img" aria-label={`Actual time breakdown: ${reflection.categories.map(category => `${category.label} ${category.percent}%`).join(", ")}`}>
+            {reflection.categories.map((category, index) => <div key={category.id} aria-hidden="true" className={REFLECTION_COLORS[index]} style={{ width: `${category.percent}%` }} />)}
+          </div>
+          <div className="mt-3 space-y-2">
+            {reflection.categories.map((category, index) => <div key={category.id} className="flex flex-wrap items-center gap-x-2 text-base">
+              <span aria-hidden="true" className={`h-3 w-3 ${REFLECTION_COLORS[index]}`} />
+              <span className="min-w-0 flex-1">{category.label}</span>
+              <span>{formatTime(category.actualSeconds * 1000)} · {category.percent}% actual</span>
+              <span className="text-muted-foreground">Target {category.targetPercent}%</span>
+            </div>)}
+          </div>
+          {reflection.netErrorSeconds !== null && <>
+            <p className="mt-3 text-sm text-muted-foreground">Category feedback compares your measured time with a 48% / 32% / 20% split of your total prediction.</p>
+            {reflection.categories.filter(category => category.errorSeconds !== null && Math.abs(category.errorSeconds) >= 1).map(category => {
+              const difference = category.errorSeconds ?? 0;
+              return <p key={category.id} className="mt-1 text-base">
+                You {difference > 0 ? "underestimated" : "overestimated"} {category.label.toLowerCase()} by {formatDurationShort(difference)}.
+              </p>;
+            })}
+            <p className="mt-1 text-base text-primary">Net estimation error: {formatSignedDuration(reflection.netErrorSeconds)}.</p>
+          </>}
         </div>}
 
         {screen === "brief" && <div className="mt-5 border-y border-panel-edge py-4">
@@ -518,6 +589,7 @@ export function BackroomsGame() {
           {(screen === "brief" || screen === "paused") && <Button onClick={start} disabled={(screen === "brief" && predictedMs === null) || (!networked && !validTimeLimit) || netView.status === "connecting" || (netView.status === "guest" && !netView.hostFound)}><Play /> {screen === "paused" ? "Resume" : networked ? "Enter shared level" : "Enter alone"}</Button>}
           {screen === "escaped" && (!networked || isHost) && <Button onClick={() => loadLevel(s.index + 1)}>Plan next level</Button>}
           {screen === "finished" && (!networked || isHost) && <Button onClick={() => loadLevel(0)}><RotateCcw />Play again</Button>}
+          {screen === "timeout" && (!networked || isHost) && <Button onClick={() => loadLevel(s.index)}><RotateCcw />Retry level</Button>}
           {screen === "dead" && (!networked || isHost) && <Button onClick={() => loadLevel(s.index)}><RotateCcw />Retry level</Button>}
           {screen === "paused" && !networked && <Button variant="outline" onClick={() => { s.dead = true; release(); setScreen("dead"); }}>Give up</Button>}
           {networked && <Button variant="outline" onClick={leaveRoom}><LogOut />Leave room</Button>}

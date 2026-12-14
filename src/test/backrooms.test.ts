@@ -1,6 +1,6 @@
 import { requireValue } from "@/lib/required-value";
 import { describe, expect, it } from "vitest";
-import { LEVEL_IDS, LEVELS, createSession, canLeave, interact, movement, phaseAt, stepSession } from "@/backrooms/rules";
+import { LEVEL_IDS, LEVELS, completionScreen, createSession, canLeave, interact, movement, phaseAt, stepSession } from "@/backrooms/rules";
 import { MAP_LADDER, MAP_EXIT, VENT_END, VENT_FLOOR } from "@/backrooms/uploaded-map";
 describe("Backrooms campaign", () => {
     it("contains the requested levels in order", () => {
@@ -10,9 +10,15 @@ describe("Backrooms campaign", () => {
     it("repairs and climbs the ladder with rungs before collecting the key", () => {
         const s = createSession();
         Object.assign(s.body, MAP_LADDER);
-        expect(interact(s)).toBe("Find all 3 ladder rungs first");
+        expect(interact(s)).toBe("Find a ladder rung first");
         s.collected = ["rung-0", "rung-1", "rung-2"];
-        interact(s); interact(s);
+        expect(interact(s)).toBe("Ladder rung placed · 1/3");
+        expect(s.rungsPlaced).toBe(1);
+        expect(s.repaired).toBe(false);
+        expect(interact(s)).toBe("Ladder rung placed · 2/3");
+        expect(s.repaired).toBe(false);
+        expect(interact(s)).toBe("Ladder repaired. Use it again to climb");
+        interact(s);
         expect(s.repaired && s.climbed).toBe(true);
         expect(s.body.y).toBe(VENT_FLOOR);
         expect(canLeave(s)).toBe(false);
@@ -42,6 +48,18 @@ describe("Backrooms campaign", () => {
         const original = { ...s.monster };
         stepSession(s, { forward: 0, strafe: 0, yaw: 0, sprint: false, jump: false, crouch: false }, .05);
         expect(s.monster).toEqual(original);
+    });
+
+    it("ends the round at its configured time limit", () => {
+        const s = createSession(1, 7, 5);
+        s.host = false;
+        const idle = { forward: 0, strafe: 0, yaw: 0, sprint: false, jump: false, crouch: false };
+        for (let i = 0; i < 99; i++) stepSession(s, idle, .05);
+        expect(s.failed).toBe(false);
+        stepSession(s, idle, .05);
+        expect(s.elapsed).toBe(5);
+        expect(s.failed).toBe(true);
+        expect(completionScreen(s)).toBe("timeout");
     });
     it("uses the second reference on the second level", () => {
         expect(requireValue(LEVELS[0]).entity).toBe("Entity 3");

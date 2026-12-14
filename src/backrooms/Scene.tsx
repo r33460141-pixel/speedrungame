@@ -6,7 +6,7 @@ import { useGLTF, useAnimations } from "@react-three/drei";
 import { USDLoader } from "three/examples/jsm/loaders/USDLoader.js";
 import { SkeletonUtils } from "three-stdlib";
 import { SIZE, WALL_H } from "@/game/maze";
-import { LEVELS, FIREWORK_EFFECT_SECONDS, usesCaptainClark, lightState, advanceSession, dropPose, nearby, nearThing, visibleProp, type Session, type Controls, type Player } from "./rules";
+import { LEVELS, FIREWORK_EFFECT_SECONDS, usesCaptainClark, lightState, advanceSession, dropPose, nearby, nearThing, rungCount, visibleProp, type Session, type Controls, type Player } from "./rules";
 import { colorToken, makeMaterials, type Materials } from "./materials";
 import entityModel from "@/assets/models/supplied-entity.glb.asset.json";
 import clarkRunningAsset from "@/assets/models/supplied-clark.glb.asset.json";
@@ -111,12 +111,15 @@ function KeyShape({ mats }: { mats: Materials }) {
 }
 // Nine rung slots: three are gone until the found rungs are fitted, two stay chipped for good.
 const LADDER_SLOTS = ["whole", "notched", "missing", "whole", "missing", "splintered", "whole", "missing", "whole"] as const;
-function Ladder({ repaired, mats }: { repaired: boolean; mats: Materials }) {
+function Ladder({ repaired, rungsPlaced, mats }: { repaired: boolean; rungsPlaced: number; mats: Materials }) {
   return <group scale-y={VENT_FLOOR / 3.4}>
     <Box at={[-.45, 1.7, 0]} size={[.09, 3.4, .12]} material={mats.wood} /><Box at={[.45, 1.7, 0]} size={[.09, 3.4, .12]} material={mats.wood} />
-    {LADDER_SLOTS.map((slot, i) => <group key={i} position={[0, .25 + i * .35, 0]}>
-      {(slot === "whole" || (slot === "missing" && repaired)) && <Box at={[0, 0, 0]} size={[.9, .08, .12]} material={mats.wood} />}
-      {slot === "missing" && !repaired && <>
+    {LADDER_SLOTS.map((slot, i) => {
+      const missingIndex = slot === "missing" ? LADDER_SLOTS.slice(0, i + 1).filter(value => value === "missing").length - 1 : -1;
+      const rungPlaced = slot === "missing" && (repaired || rungsPlaced > missingIndex);
+      return <group key={i} position={[0, .25 + i * .35, 0]}>
+      {(slot === "whole" || rungPlaced) && <Box at={[0, 0, 0]} size={[.9, .08, .12]} material={mats.wood} />}
+      {slot === "missing" && !rungPlaced && <>
         {/* Broken-off stubs show where a rung used to be. */}
         <group position={[-.37, 0, 0]} rotation-z={-.35}><Box at={[0, 0, 0]} size={[.1, .07, .11]} material={mats.wood} /></group>
         <group position={[.38, -.01, 0]} rotation-z={.5}><Box at={[0, 0, 0]} size={[.07, .06, .1]} material={mats.wood} /></group>
@@ -134,7 +137,8 @@ function Ladder({ repaired, mats }: { repaired: boolean; mats: Materials }) {
         <Box at={[.38, -.008, -.035]} size={[.14, .034, .05]} material={mats.wood} />
         <group position={[.2, -.05, .05]} rotation-z={-.6}><Box at={[0, 0, 0]} size={[.12, .02, .02]} material={mats.wood} /></group>
       </>}
-    </group>)}
+    </group>;
+    })}
   </group>;
 }
 // Interactions re-render in place: remounting would rebuild every prop model and blank it for a frame.
@@ -161,7 +165,7 @@ function Props({ s, mats }: { s: Session; mats: Materials }) {
       {p.kind === "firework" && <ModelBoundary assetUrl={fireworkModelUrl} fallback={<FireworkShape />}>
         <Suspense fallback={<FireworkShape />}><FireworkModel size={p.id.startsWith("drawer-loot-") ? .34 : .65} /></Suspense>
       </ModelBoundary>}
-      {p.kind === "ladder" && <Ladder repaired={s.repaired} mats={mats} />}
+      {p.kind === "ladder" && <Ladder repaired={s.repaired} rungsPlaced={s.rungsPlaced} mats={mats} />}
       {p.kind === "exit" && <>
         {s.index !== 0 && <Box at={[0, 1.15, .25]} size={[1.7, 2.3, .18]} material={mats.metal} />}
         <Box at={[0, 2.45, .12]} size={[1.5, .22, .07]} material={s.index === 0 ? mats.ceiling : mats.exit} />
@@ -280,7 +284,7 @@ function Scene({ live, revision, onInteraction, onEnd }: { live: Live; revision:
       if (s.body.grounded && moving && s.elapsed > soundState.current.nextStep) { gameSound(s.climbed ? "vent" : "step"); soundState.current.nextStep = s.elapsed + (live.controls.sprint ? .3 : .48); }
       soundState.current.grounded = s.body.grounded;
       if (live.use) { live.use = false; onInteraction(); }
-      if ((s.dead || s.complete) && !ended.current) { ended.current = true; onEnd(); }
+      if ((s.dead || s.complete || s.failed) && !ended.current) { ended.current = true; onEnd(); }
     }
     const bob = live.controls.forward || live.controls.strafe ? Math.sin(s.elapsed * (live.controls.sprint ? 14 : 9)) * .04 : 0;
     eyeHeight.current += ((live.controls.crouch ? .85 : 1.55) - eyeHeight.current) * (1 - Math.exp(-12 * Math.min(delta, .05)));
@@ -305,7 +309,7 @@ function Scene({ live, revision, onInteraction, onEnd }: { live: Live; revision:
       glReady.current?.setAttribute("data-death-ready", "1");
     }
     const p = nearby(s), thing = nearThing(s);
-    const text = p ? p.kind === "exit" ? s.index === 0 ? "Q · Open exit door" : "Q · Exit" : p.kind === "ladder" ? s.repaired ? s.body.y >= VENT_FLOOR - .1 ? "Q · Descend ladder" : "Q · Climb ladder" : "Q · Repair ladder" : `Q · ${p.kind === "rung" ? "Ladder rung" : p.kind === "firework" ? "Firework" : level.item}` : thing ? s.opened.includes(`drawer-${thing.i}`) ? "Open drawer" : "Q · Open drawer" : "";
+    const text = p ? p.kind === "exit" ? s.index === 0 ? "Q · Open exit door" : "Q · Exit" : p.kind === "ladder" ? s.repaired ? s.body.y >= VENT_FLOOR - .1 ? "Q · Descend ladder" : "Q · Climb ladder" : rungCount(s) > s.rungsPlaced ? `Q · Place rung ${s.rungsPlaced + 1}/3` : `Q · Find rungs (${s.rungsPlaced}/3)` : `Q · ${p.kind === "rung" ? "Ladder rung" : p.kind === "firework" ? "Firework" : level.item}` : thing ? s.opened.includes(`drawer-${thing.i}`) ? "Open drawer" : "Q · Open drawer" : "";
     if (text !== prompt.current) { prompt.current = text; const el = document.getElementById("backrooms-prompt"); if (el) el.textContent = text; }
   });
   const clark = usesCaptainClark(s);

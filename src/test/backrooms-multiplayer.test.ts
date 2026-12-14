@@ -24,9 +24,9 @@ describe("Backrooms shared rooms", () => {
   });
 
   it("applies the host's world snapshot to a guest on the same level and seed", () => {
-    const host = createSession(2, 123), guest = createSession(2, 123);
+    const host = createSession(0, 123), guest = createSession(0, 123);
     guest.host = false;
-    host.collected.push("item-0"); host.opened.push("drawer-2"); host.repaired = true;
+    host.collected.push("item-0"); host.opened.push("drawer-2"); host.rungsPlaced = 1;
     host.monster.active = true; host.monster.x = 12; host.monster.z = 14; host.monster.distracted = true;
     host.inv.fireworks = 2;
     expect(applySnapshot(guest, snapshot(host))).toBe(true);
@@ -36,15 +36,25 @@ describe("Backrooms shared rooms", () => {
     expect(guest.monster.active).toBe(true);
     expect(guest.monster.distracted).toBe(true);
     expect(guest.inv.fireworks).toBe(2);
+    expect(guest.rungsPlaced).toBe(1);
+    expect(guest.repaired).toBe(false);
+    host.rungsPlaced = 3; host.repaired = true;
+    expect(applySnapshot(guest, snapshot(host))).toBe(true);
+    expect(guest.rungsPlaced).toBe(3);
+    expect(guest.repaired).toBe(true);
     expect(applySnapshot(guest, { ...snapshot(host), sd: 999 })).toBe(false);
   });
 
   it("merges known guest claims without accepting invented objects", () => {
     const host = createSession(0, 5);
-    applyClaim(host, { c: ["item-0", "not-a-real-object"], o: ["drawer-1", "drawer-999"], r: true, done: false });
-    expect(host.collected).toEqual(["item-0"]);
+    applyClaim(host, { c: ["item-0", "rung-0", "rung-1", "rung-2", "not-a-real-object"], o: ["drawer-1", "drawer-999"], r: false, rp: 1, done: false });
+    expect(host.collected).toEqual(["item-0", "rung-0", "rung-1", "rung-2"]);
     expect(host.opened).toEqual(["drawer-1"]);
+    expect(host.rungsPlaced).toBe(1);
+    expect(host.repaired).toBe(false);
+    applyClaim(host, { c: [], o: [], r: true, done: false });
     expect(host.repaired).toBe(true);
+    expect(host.rungsPlaced).toBe(3);
   });
 
   it("allows quiet-minute scares without spawning the character", () => {

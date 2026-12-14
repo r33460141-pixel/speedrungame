@@ -53,7 +53,7 @@ export type GameEvent =
   | { type: "firework-exploded"; id: string; x: number; y: number; z: number }
   | { type: "player-stunned"; id: string; shooter: string };
 export interface Session {
-  index: number; seed: number; elapsed: number; timeLimit: number; collected: string[]; repaired: boolean; climbed: boolean;
+  index: number; seed: number; elapsed: number; timeLimit: number; collected: string[]; rungsPlaced: number; repaired: boolean; climbed: boolean;
   dead: boolean; complete: boolean; failed: boolean; body: Body; monster: Monster; props: Prop[]; vox: BackroomsVoxels;
   // Shared-world state. The host owns the character, the clock and the dead list.
   host: boolean; me: Player; others: Player[]; kills: string[]; hide: string | null;
@@ -115,7 +115,7 @@ export function createSession(index = 0, seed = 1, timeLimit = DEFAULT_TIME_LIMI
   const run = level.theme === "run", spots = (list: [number, number][]) => run ? [] : list.map(([x, z]) => ({ x, z }));
   const body = { x: index === 7 ? 18 : 7, y: 0, z: index === 7 ? 5 : 4, vy: 0, grounded: true };
   const mx = index === 7 ? 18 : 29, mz = index === 7 ? 1.5 : 28;
-  const session: Session = { index, seed, elapsed: 0, timeLimit, collected: [], repaired: false, climbed: false, dead: false, complete: false, failed: false,
+  const session: Session = { index, seed, elapsed: 0, timeLimit, collected: [], rungsPlaced: 0, repaired: false, climbed: false, dead: false, complete: false, failed: false,
     body, props, vox: v,
     monster: { x: mx, z: mz, yaw: 0, active: run, state: run ? "hunt" : "wander", timer: 0, tx: mx, tz: mz, memory: 0, victim: null, passed: [], cycle: -1, distracted: false, clarkHits: 0, crouched: false },
     host: true, me: { id: "local", name: "You", x: body.x, y: 0, z: body.z, yaw: Math.PI, alive: true, hide: null, moving: false, sprint: false, crouch: false },
@@ -162,8 +162,8 @@ export function createSession(index = 0, seed = 1, timeLimit = DEFAULT_TIME_LIMI
   };
   return session;
 }
-export function completionScreen(s: Pick<Session, "index" | "dead">): "dead" | "finished" | "escaped" {
-  return s.dead ? "dead" : s.index === 0 || s.index === 7 ? "finished" : "escaped";
+export function completionScreen(s: Pick<Session, "index" | "dead" | "failed">): "dead" | "timeout" | "finished" | "escaped" {
+  return s.dead ? "dead" : s.failed ? "timeout" : s.index === 0 || s.index === 7 ? "finished" : "escaped";
 }
 export function phaseAt(seconds: number, timeLimit = DEFAULT_TIME_LIMIT) { return Math.min(5, 1 + Math.floor(Math.max(0, seconds) / (timeLimit / 5))); }
 export function usesCaptainClark(s: Pick<Session, "index" | "elapsed"> & Partial<Pick<Session, "timeLimit">>) {
@@ -219,8 +219,10 @@ export function interact(s: Session): string {
   }
   if (p.kind === "ladder") {
     if (!s.repaired) {
-      if (rungCount(s) < 3) return "Find all 3 ladder rungs first";
-      s.repaired = true; return "Ladder repaired. Use it again to climb";
+      if (rungCount(s) <= s.rungsPlaced) return s.rungsPlaced ? "Find another ladder rung first" : "Find a ladder rung first";
+      s.rungsPlaced++;
+      s.repaired = s.rungsPlaced === 3;
+      return s.repaired ? "Ladder repaired. Use it again to climb" : `Ladder rung placed · ${s.rungsPlaced}/3`;
     }
     if (s.body.y >= VENT_FLOOR - .1) {
       Object.assign(s.body, { x: p.x, y: 0, z: p.z + 1.5, vy: 0, vx: 0, vz: 0, grounded: true });
@@ -522,7 +524,11 @@ export function freeFromDrawers(s: Session) {
 }
 export function stepSession(s: Session, c: Controls, dt: number) {
   if (s.complete || s.failed) return;
-  const h = Math.min(dt, 0.05); s.elapsed += h; if (!s.dead) stepReload(s, h);
+  const h = Math.min(dt, 0.05);
+  const nextElapsed = s.elapsed + h;
+  if (nextElapsed >= s.timeLimit - 1e-8) { s.elapsed = s.timeLimit; s.failed = true; return; }
+  s.elapsed = nextElapsed;
+  if (!s.dead) stepReload(s, h);
   if (!s.dead) { freeFromDrawers(s); stepSelf(s, c, h); }
   if (s.complete) return;
   s.me.alive = !s.dead;
@@ -537,27 +543,29 @@ export function advanceSession(s: Session, c: Controls, dt: number) {
   for (let rest = Math.min(dt, .25); rest > 1e-6; rest -= .05) stepSession(s, c, Math.min(rest, .05));
 }
 // What the host sends to everyone else, and how the others take it in.
-export interface Snapshot { i: number; sd: number; e: number; timeLimit: number; m: Monster; c: string[]; o: string[]; r: boolean; k: string[]; fw: number; done: boolean; failed: boolean }
+export interface Snapshot { i: number; sd: number; e: number; timeLimit: number; m: Monster; c: string[]; o: string[]; r: boolean; rp?: number; k: string[]; fw: number; done: boolean; failed: boolean }
 export function snapshot(s: Session): Snapshot {
-  return { i: s.index, sd: s.seed, e: s.elapsed, timeLimit: s.timeLimit, m: s.monster, c: s.collected, o: s.opened, r: s.repaired, k: s.kills, fw: s.inv.fireworks, done: s.complete, failed: s.failed };
+  return { i: s.index, sd: s.seed, e: s.elapsed, timeLimit: s.timeLimit, m: s.monster, c: s.collected, o: s.opened, r: s.repaired, rp: s.rungsPlaced, k: s.kills, fw: s.inv.fireworks, done: s.complete, failed: s.failed };
 }
 const union = (a: string[], b: string[]) => [...new Set([...a, ...b])];
 export function applySnapshot(s: Session, w: Snapshot) {
   if (w.i !== s.index || w.sd !== s.seed || !validTimeLimitSeconds(w.timeLimit)) return false;
   s.elapsed = w.e; s.timeLimit = w.timeLimit; s.collected = union(s.collected, w.c); s.opened = union(s.opened, w.o); s.inv.fireworks = w.fw;
-  s.repaired ||= w.r; s.kills = w.k; s.failed = w.failed; if (w.done) s.complete = true;
+  s.rungsPlaced = Math.max(s.rungsPlaced, w.rp ?? 0, w.r ? 3 : 0);
+  s.repaired ||= w.r || s.rungsPlaced >= 3; s.kills = w.k; s.failed = w.failed; if (w.done) s.complete = true;
   const jump = !s.monster.active || Math.hypot(w.m.x - s.monster.x, w.m.z - s.monster.z) > 6;
   s.goal = { x: w.m.x, z: w.m.z };
   s.monster = { ...w.m, x: jump ? w.m.x : s.monster.x, z: jump ? w.m.z : s.monster.z };
   if (s.kills.includes(s.me.id)) { s.dead = true; s.me.alive = false; s.hide = null; }
   return true;
 }
-export interface Claim { c: string[]; o: string[]; r: boolean; done: boolean }
-export function claim(s: Session): Claim { return { c: s.collected, o: s.opened, r: s.repaired, done: s.complete }; }
+export interface Claim { c: string[]; o: string[]; r: boolean; rp?: number; done: boolean }
+export function claim(s: Session): Claim { return { c: s.collected, o: s.opened, r: s.repaired, rp: s.rungsPlaced, done: s.complete }; }
 export function applyClaim(s: Session, k: Claim) {
   const known = new Set([...s.props.map((p) => p.id), ...s.desks.map((_, i) => `drawer-${i}`)]);
   const newFireworks = k.c.filter(id => !s.collected.includes(id) && s.props.some(p => p.id === id && p.kind === "firework")).length;
   s.collected = union(s.collected, k.c.filter((id) => known.has(id))); s.opened = union(s.opened, k.o.filter((id) => known.has(id)));
   s.inv.fireworks += newFireworks;
-  s.repaired ||= !!k.r; if (k.done) s.complete = true;
+  s.rungsPlaced = Math.max(s.rungsPlaced, k.rp ?? 0, k.r ? 3 : 0);
+  s.repaired ||= !!k.r || s.rungsPlaced >= 3; if (k.done) s.complete = true;
 }

@@ -48,11 +48,12 @@ export const snapshotSchema = z.object({
   timeLimit: z.number().refine(validTimeLimitSeconds).default(DEFAULT_TIME_LIMIT),
   i: z.number().int().min(0).max(7), sd: z.number().int().nonnegative(), e: z.number().min(0).max(100000), m: monsterSchema,
   c: z.array(z.string().max(40)).max(40), o: z.array(z.string().max(40)).max(40), r: z.boolean(),
+  rp: z.number().int().min(0).max(3).default(0),
   k: z.array(z.string().max(24)).max(16), fw: z.number().int().min(0).max(64).default(0), done: z.boolean(), failed: z.boolean(),
 });
 const claimSchema = z.object({
   c: z.array(z.string().max(40)).max(40), o: z.array(z.string().max(40)).max(40),
-  r: z.boolean(), done: z.boolean(),
+  r: z.boolean(), rp: z.number().int().min(0).max(3).default(0), done: z.boolean(),
 });
 const levelSchema = z.object({ index: z.number().int().min(0).max(7), seed: z.number().int().nonnegative() });
 export const actionSchema = z.discriminatedUnion("kind", [
