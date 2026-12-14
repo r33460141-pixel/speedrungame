@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { countdownSeconds, validTimeLimitMinutes } from "../backrooms/timer";
+import { countdownSeconds, validTimeLimitSeconds } from "../backrooms/timer";
 import { applySnapshot, createSession, phaseAt, snapshot, usesCaptainClark } from "../backrooms/rules";
 import { snapshotSchema } from "../backrooms/network";
 
 describe("Backrooms countdown", () => {
-  it("accepts only positive time limits divisible by five minutes", () => {
-    for (const minutes of [5, 10, 15, 100]) expect(validTimeLimitMinutes(minutes)).toBe(true);
-    for (const minutes of [0, -5, 3, 7, 5.5, NaN, Infinity]) expect(validTimeLimitMinutes(minutes)).toBe(false);
-    expect(() => createSession(0, 1, 420)).toThrow(RangeError);
+  it("accepts only positive time limits divisible by five seconds", () => {
+    for (const seconds of [5, 10, 15, 100, 300, 305]) expect(validTimeLimitSeconds(seconds)).toBe(true);
+    for (const seconds of [0, -5, 3, 7, 5.5, NaN, Infinity]) expect(validTimeLimitSeconds(seconds)).toBe(false);
+    expect(() => createSession(0, 1, 421)).toThrow(RangeError);
   });
   it("counts down from the chosen time limit", () => {
     expect(countdownSeconds(0, 600)).toBe(600);
@@ -32,8 +32,8 @@ describe("Backrooms countdown", () => {
     expect(guest.timeLimit).toBe(900);
     expect(phaseAt(guest.elapsed, guest.timeLimit)).toBe(2);
     expect(countdownSeconds(guest.elapsed, guest.timeLimit)).toBe(720);
-    expect(snapshotSchema.safeParse({ ...snapshot(host), timeLimit: 420 }).success).toBe(false);
-    expect(applySnapshot(guest, { ...snapshot(host), timeLimit: 420 })).toBe(false);
+    expect(snapshotSchema.safeParse({ ...snapshot(host), timeLimit: 421 }).success).toBe(false);
+    expect(applySnapshot(guest, { ...snapshot(host), timeLimit: 421 })).toBe(false);
   });
   it("starts at five minutes and decreases with elapsed seconds", () => {
     expect(countdownSeconds(0)).toBe(300);

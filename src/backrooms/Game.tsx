@@ -16,7 +16,7 @@ import { audioLevel, gameSound, unlockAudio } from "./sound";
 import { isTypingTarget } from "./input";
 import { InventoryHud } from "./Inventory";
 import { INITIAL_HOTBAR, INVENTORY_KEY, INTERACT_KEY, cycleSlot, hotbarIndex, swapSlots } from "./inventory";
-import { countdownSeconds, DEFAULT_TIME_LIMIT, validTimeLimitMinutes } from "./timer";
+import { countdownSeconds, DEFAULT_TIME_LIMIT, validTimeLimitSeconds } from "./timer";
 import { loadBoard, saveEntry, parsePrediction, estimationDelta, type Entry } from "@/game/leaderboard";
 import { AccuracyBoard, PredictionInput } from "@/game/Estimation";
 import { formatTime } from "@/game/rules";
@@ -34,14 +34,14 @@ export function BackroomsGame() {
   const scareTimer = useRef<ReturnType<typeof setTimeout> | null>(null), claimTick = useRef(0), lastWorld = useRef("");
   const [revision, bump] = useState(0), [screen, setScreen] = useState<"brief" | "playing" | "paused" | "dead" | "escaped" | "finished">("brief");
   const [snapshotState, setSnapshotState] = useState({ elapsed: 0, phase: 1, timeLimit: DEFAULT_TIME_LIMIT }), [message, setMessage] = useState("");
-  const [timeLimitInput, setTimeLimitInput] = useState("5");
+  const [timeLimitInput, setTimeLimitInput] = useState(String(DEFAULT_TIME_LIMIT));
   const [prediction, setPrediction] = useState("");
   const predictionRef = useRef(prediction); predictionRef.current = prediction;
   const run = useRef<{ estimateMs: number; startedElapsed: number } | null>(null);
   const resultRef = useRef<Entry | null>(null);
   const [result, setResult] = useState<Entry | null>(null), [board, setBoard] = useState<Entry[] | null>(null), [saved, setSaved] = useState(false);
   const predictedMs = parsePrediction(prediction);
-  const validTimeLimit = validTimeLimitMinutes(Number(timeLimitInput));
+  const validTimeLimit = validTimeLimitSeconds(Number(timeLimitInput));
   const [netView, setNetView] = useState<NetworkView>({ ...OFFLINE_VIEW });
   const netViewRef = useRef(netView); netViewRef.current = netView; screenRef.current = screen;
   const [playerName, setPlayerName] = useState("Explorer"), [joinCode, setJoinCode] = useState("");
@@ -102,7 +102,7 @@ export function BackroomsGame() {
     keys.current.clear(); setScare(false); setPlayerStunned(false); selectSlot(0); setInventoryOpen(false); inventoryRef.current = false; live.current.aiming = false;
     run.current = null; resultRef.current = null; setResult(null); setSaved(false); setBoard(null); setPrediction(""); predictionRef.current = "";
     const next = createSession(index, nextSeed, live.current.session.timeLimit); next.host = host;
-    if (host) setTimeLimitInput(String(next.timeLimit / 60));
+    if (host) setTimeLimitInput(String(next.timeLimit));
     next.me.id = roomRef.current?.id ?? "local"; next.me.name = host && !roomRef.current ? "You" : playerNameRef.current;
     live.current.session = next; live.current.controls.yaw = index === 0 ? 0 : Math.PI; live.current.pitch = 0; live.current.paused = true;
     lastWorld.current = worldSignature(next);
@@ -367,9 +367,11 @@ export function BackroomsGame() {
     {screen === "playing" && <InventoryHud session={s} slots={slots} selected={selected} onSelect={selectSlot} onSwap={moveSlot} onClose={toggleInventory} open={inventoryOpen} />}
     {screen !== "playing" && !(screen === "dead" && scare) && <div className="absolute inset-0 z-20 flex items-center justify-center overflow-y-auto bg-hud/75 p-4">
       <section className="my-auto w-full max-w-xl border-l-4 border-primary p-5 sm:p-7">
-        <p className="font-mono text-xs text-primary">SPEEDRUN / THE BACKROOMS</p>
-        <h1 className="mt-3 font-mono text-2xl">{screen === "brief" ? `Level ${level.id}` : screen === "paused" ? networked ? "Game menu" : "Paused" : screen === "dead" ? "You were found" : screen === "finished" ? "Reality restored" : "Level escaped"}</h1>
-        <h2 className="mt-1 font-mono text-2xl text-primary">{level.name}</h2>
+        {screen !== "paused" && <>
+          <p className="font-mono text-xs text-primary">SPEEDRUN / THE BACKROOMS</p>
+          <h1 className="mt-3 font-mono text-2xl">{screen === "brief" ? `Level ${level.id}` : screen === "dead" ? "You were found" : screen === "finished" ? "Reality restored" : "Level escaped"}</h1>
+          <h2 className="mt-1 font-mono text-2xl text-primary">{level.name}</h2>
+        </>}
         {screen === "brief" && <>
           <p className="mt-3 font-mono text-xl">{level.task}</p>
           <p className="mt-3 font-mono text-lg text-muted-foreground">WASD / arrows · Mouse look · Shift sprint · Space jump · Q use · E inventory · C crouch · Click punch</p>
@@ -405,20 +407,20 @@ export function BackroomsGame() {
 
         {screen === "brief" && <div className="mt-5 border-y border-panel-edge py-4">
           <PredictionInput value={prediction} onChange={setPrediction} />
-          {prediction && predictedMs === null && <p role="alert" className="font-mono text-lg text-destructive">Enter a positive time like 03:45, with seconds in steps of 5 (00, 05, 10 … 55).</p>}
+          {prediction && predictedMs === null && <p role="alert" className="font-mono text-lg text-destructive">Enter a positive time like 3:45, with seconds in steps of 5 (00, 05, 10 … 55).</p>}
           <p className="mb-3 font-mono text-lg text-muted-foreground">Your prediction is separate from the phase time limit. In shared rooms, actual time starts when you enter.</p>
           <Button variant="ghost" onClick={() => setBoard(board ? null : loadBoard(`backrooms-level-${s.index}`))}>Leaderboard · this device · Level {level.id}</Button>
           {board && (board.length ? <AccuracyBoard list={board} /> : <p className="font-mono text-lg">No completed runs yet.</p>)}
-          <label className="font-mono text-lg text-muted-foreground" htmlFor="time-limit">Time limit (minutes)</label>
-          <input id="time-limit" type="number" min={5} step={5} className={`${inputClass} mt-1 w-full`} value={netView.status === "guest" ? s.timeLimit / 60 : timeLimitInput} disabled={networked || netView.status === "connecting"} aria-invalid={!networked && !validTimeLimit} onChange={(event) => {
+          <label className="font-mono text-lg text-muted-foreground" htmlFor="time-limit">Time limit (seconds)</label>
+          <input id="time-limit" type="number" min={5} step={5} className={`${inputClass} mt-1 w-full`} value={netView.status === "guest" ? s.timeLimit : timeLimitInput} disabled={networked || netView.status === "connecting"} aria-invalid={!networked && !validTimeLimit} onChange={(event) => {
             const value = event.target.value; setTimeLimitInput(value);
-            if (validTimeLimitMinutes(Number(value))) {
-              s.timeLimit = Number(value) * 60;
+            if (validTimeLimitSeconds(Number(value))) {
+              s.timeLimit = Number(value);
               setSnapshotState({ elapsed: s.elapsed, phase: phaseAt(s.elapsed, s.timeLimit), timeLimit: s.timeLimit });
             }
           }} />
-          <p className="mt-1 mb-3 font-mono text-lg text-muted-foreground">Choose a positive multiple of 5 minutes. Each phase gets one fifth of the time. Shared rooms use the host's limit.</p>
-          {!networked && !validTimeLimit && <p className="mb-3 font-mono text-lg text-destructive" role="alert">Time limit must be a positive multiple of 5 minutes.</p>}
+          <p className="mt-1 mb-3 font-mono text-lg text-muted-foreground">Choose a positive number of seconds divisible by 5. Each phase gets one fifth of the time. Shared rooms use the host's limit.</p>
+          {!networked && !validTimeLimit && <p className="mb-3 font-mono text-lg text-destructive" role="alert">Time limit must be a positive multiple of 5 seconds.</p>}
           <label className="font-mono text-lg text-muted-foreground" htmlFor="explorer-name">Display name · no account needed</label>
           <input id="explorer-name" className={`${inputClass} mt-1 w-full`} value={playerName} maxLength={14} disabled={networked || netView.status === "connecting"} onChange={(event) => setPlayerName(event.target.value)} />
           {!networked && netView.status !== "connecting" && <div className="mt-3 grid gap-3 sm:grid-cols-2">

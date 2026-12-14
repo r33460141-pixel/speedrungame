@@ -3,7 +3,7 @@ import type { RealtimeChannel } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import type { Claim, GameEvent, Player, Snapshot } from "./rules";
 import { MAP_TRANSFORM } from "./map-data";
-import { DEFAULT_TIME_LIMIT, validTimeLimitMinutes } from "./timer";
+import { DEFAULT_TIME_LIMIT, validTimeLimitSeconds } from "./timer";
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 export const ROOM_CODE_LENGTH = 6;
@@ -38,7 +38,7 @@ const monsterSchema = z.object({
   clarkHits: z.number().int().min(0).max(5).default(0), crouched: z.boolean().default(false),
 });
 export const snapshotSchema = z.object({
-  timeLimit: z.number().refine(value => validTimeLimitMinutes(value / 60)).default(DEFAULT_TIME_LIMIT),
+  timeLimit: z.number().refine(validTimeLimitSeconds).default(DEFAULT_TIME_LIMIT),
   i: z.number().int().min(0).max(7), sd: z.number().int().nonnegative(), e: z.number().min(0).max(100000), m: monsterSchema,
   c: z.array(z.string().max(40)).max(40), o: z.array(z.string().max(40)).max(40), r: z.boolean(),
   k: z.array(z.string().max(24)).max(16), done: z.boolean(), failed: z.boolean(),

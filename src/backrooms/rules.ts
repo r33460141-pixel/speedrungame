@@ -3,7 +3,7 @@ import { Voxels, stepBody, PLAYER_H, PLAYER_R, type Body } from "@/game/sim";
 import { DESK_TOP, DRAWER_X, DRAWER_Y, TABLE_PARTS, drawerParts, overlapsFurniture, voxelCollision } from "./furniture";
 import { MAP_TRANSFORM } from "./map-data";
 import { configureUploadedMap, MAP_START, MAP_KEY_SPOTS, MAP_LADDER, MAP_EXIT, VENT_FLOOR } from "./uploaded-map";
-import { DEFAULT_TIME_LIMIT, validTimeLimitMinutes } from "./timer";
+import { DEFAULT_TIME_LIMIT, validTimeLimitSeconds } from "./timer";
 
 export const LEVEL_IDS = ["0", "1", "2", "3", "4.2", "37", "94", "!"] as const;
 export type LevelId = typeof LEVEL_IDS[number];
@@ -67,7 +67,7 @@ export class BackroomsVoxels extends Voxels {
   }
 }
 export function createSession(index = 0, seed = 1, timeLimit = DEFAULT_TIME_LIMIT): Session {
-  if (!validTimeLimitMinutes(timeLimit / 60)) throw new RangeError("Time limit must be a positive multiple of 5 minutes");
+  if (!validTimeLimitSeconds(timeLimit)) throw new RangeError("Time limit must be a positive multiple of 5 seconds");
   const level = getLevel(index);
   const v = new BackroomsVoxels(), r = rng(seed + index * 977);
   v.outdoor = level.theme === "hills";
@@ -450,7 +450,7 @@ export function snapshot(s: Session): Snapshot {
 }
 const union = (a: string[], b: string[]) => [...new Set([...a, ...b])];
 export function applySnapshot(s: Session, w: Snapshot) {
-  if (w.i !== s.index || w.sd !== s.seed || !validTimeLimitMinutes(w.timeLimit / 60)) return false;
+  if (w.i !== s.index || w.sd !== s.seed || !validTimeLimitSeconds(w.timeLimit)) return false;
   s.elapsed = w.e; s.timeLimit = w.timeLimit; s.collected = union(s.collected, w.c); s.opened = union(s.opened, w.o);
   s.repaired ||= w.r; s.kills = w.k; s.failed = w.failed; if (w.done) s.complete = true;
   const jump = !s.monster.active || Math.hypot(w.m.x - s.monster.x, w.m.z - s.monster.z) > 6;

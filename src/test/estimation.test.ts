@@ -6,9 +6,11 @@ describe("mission estimation scoring", () => {
   beforeEach(() => localStorage.clear());
   it("accepts 03:45 as a prediction and rejects invalid, zero or non-multiple-of-5-second times", () => {
     expect(parsePrediction("03:45")).toBe(225000);
+    expect(parsePrediction("3:45")).toBe(225000);
     expect(parsePrediction("00:05")).toBe(5000);
+    expect(parsePrediction("0:05")).toBe(5000);
     expect(parsePrediction("10:00")).toBe(600000);
-    for (const value of ["", "00:00", "03:60", "-1:20", "03.45", "3:45", "03:47", "03:01", "00:04"]) expect(parsePrediction(value)).toBeNull();
+    for (const value of ["", "00:00", "03:60", "-1:20", "03.45", "03:47", "03:01", "00:04"]) expect(parsePrediction(value)).toBeNull();
   });
   it("scores equally early and late completions by absolute error", () => {
     expect(estimationDelta(entry("early", 210000, 225000))).toBe(15000);
