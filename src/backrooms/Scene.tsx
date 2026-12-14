@@ -324,7 +324,7 @@ function Scene({ live, revision, onInteraction, onEnd }: { live: Live; revision:
       const fall = s.pitwallFallStarted === null ? 0 : Math.min(1, Math.max(0, (s.elapsed - s.pitwallFallStarted) / PITWALL_TRAP_FALL_SECONDS));
       entity.current.visible = s.monster.active;
       entity.current.position.set(s.monster.x, -fall * 2.5, s.monster.z);
-      entity.current.rotation.y = s.monster.yaw;
+      entity.current.rotation.y = usesCaptainClark(s) ? s.monster.yaw : Math.PI + Math.atan2(s.body.x - s.monster.x, s.body.z - s.monster.z);
     }
     if (lamps.current) lamps.current.visible = lit;
     if (ambient.current) ambient.current.intensity = lit ? .55 : .1;

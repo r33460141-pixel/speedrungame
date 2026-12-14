@@ -160,46 +160,19 @@ function HomeScreen() {
   const [board, setBoard] = useState<Entry[]>([]);
   useEffect(() => { setBoard(loadBoard()); }, [tab]);
   const best = board[0];
-  const navBtn = (active: boolean) => `flex items-center gap-2.5 px-3 py-2 text-left font-pixel text-sm transition-colors ${active ? "bg-panel text-foreground border-l-2 border-play-btn" : "text-muted-foreground hover:bg-panel/60 hover:text-foreground border-l-2 border-transparent"}`;
   return (
-    <div className="pointer-events-auto absolute inset-0 flex flex-col bg-hud text-foreground sm:flex-row">
-      <aside className="flex shrink-0 items-center justify-between border-b border-panel-edge bg-launcher-rail px-3 py-2 sm:w-52 sm:flex-col sm:items-stretch sm:border-b-0 sm:border-r sm:px-0 sm:py-4">
-        <div className="flex items-center gap-2.5 sm:px-4">
-          <span className="grid h-8 w-8 shrink-0 grid-cols-2 gap-px border-2 border-panel-edge bg-hud p-0.5" aria-hidden>
-            {[0, 1, 2, 3].map((k) => <span key={k} className={k % 3 ? "bg-stone-light" : "bg-stone"} />)}
-          </span>
-          <span className="font-pixel text-base tracking-wide text-foreground sm:text-lg">Speedrun</span>
-        </div>
-        <nav className="hidden flex-1 flex-col gap-1 py-6 sm:flex" aria-label="Home navigation">
-          <Button variant="ghost" type="button" onClick={() => setTab("play")} className={navBtn(tab === "play")}>
-            <span className="grid h-5 w-5 shrink-0 grid-cols-2 gap-px bg-hud p-px" aria-hidden>
-              {[0, 1, 2, 3].map((k) => <span key={k} className={k % 3 ? "bg-stone-light" : "bg-stone"} />)}
-            </span>
-            <span>Play</span>
-          </Button>
-          <Button variant="ghost" type="button" onClick={() => setTab("tutorial")} className={navBtn(tab === "tutorial")}>
-            <span className="grid h-5 w-5 shrink-0 place-items-center border border-panel-edge bg-hud font-pixel text-xs text-primary" aria-hidden>?</span>
-            <span>How to Play</span>
-          </Button>
-          <Button variant="ghost" type="button" onClick={() => setTab("leaderboard")} className={navBtn(tab === "leaderboard")}>
-            <span className="eye-item relative h-5 w-5 shrink-0" aria-hidden />
-            <span>Leaderboard</span>
-          </Button>
-        </nav>
-        <Button variant="ghost" type="button" onClick={() => openModal({ kind: "menu" })} className="flex items-center gap-2 px-3 py-1.5 font-pixel text-sm text-muted-foreground hover:bg-panel/60 hover:text-foreground sm:mx-2 sm:px-3 sm:py-2">
-          <span className="grid h-5 w-5 shrink-0 place-items-center border border-panel-edge bg-hud font-mono text-base text-primary" aria-hidden>≡</span>
-          <span>Controls</span>
-        </Button>
-      </aside>
-
+    <div className="pointer-events-auto absolute inset-0 flex flex-col bg-hud text-foreground">
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <header className="shrink-0 border-b border-panel-edge bg-launcher-bar px-4 pt-2.5 sm:px-6">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
             <div className="font-pixel text-[11px] uppercase tracking-widest text-muted-foreground">Speedrun · {mode === "classic" ? "Warm Stone Maze" : "The Backrooms"}</div>
-            {modeHidden === false && <div className="flex border border-panel-edge" role="group" aria-label="Game mode">
-              <Button variant="ghost" aria-pressed={mode === "classic"} onClick={() => {setMode("classic");setTab("play");}} className={`h-7 px-2 font-pixel text-[10px] ${mode === "classic" ? "bg-panel text-primary" : "text-muted-foreground"}`}>Classic</Button>
-              <Button variant="ghost" aria-pressed={mode === "backrooms"} onClick={() => {setMode("backrooms");setTab("play");}} className={`h-7 px-2 font-pixel text-[10px] ${mode === "backrooms" ? "bg-panel text-primary" : "text-muted-foreground"}`}>Backrooms</Button>
-            </div>}
+            <div className="flex items-center gap-2">
+              {modeHidden === false && <div className="flex border border-panel-edge" role="group" aria-label="Game mode">
+                <Button variant="ghost" aria-pressed={mode === "classic"} onClick={() => {setMode("classic");setTab("play");}} className={`h-7 px-2 font-pixel text-[10px] ${mode === "classic" ? "bg-panel text-primary" : "text-muted-foreground"}`}>Classic</Button>
+                <Button variant="ghost" aria-pressed={mode === "backrooms"} onClick={() => {setMode("backrooms");setTab("play");}} className={`h-7 px-2 font-pixel text-[10px] ${mode === "backrooms" ? "bg-panel text-primary" : "text-muted-foreground"}`}>Backrooms</Button>
+              </div>}
+              <Button variant="ghost" type="button" onClick={() => openModal({ kind: "menu" })} className="px-2 py-1 font-pixel text-xs text-muted-foreground hover:bg-panel/60 hover:text-foreground">Controls</Button>
+            </div>
           </div>
           <div className="mt-1.5 flex gap-1 sm:gap-5">
             {(["play", "tutorial", "leaderboard"] as const).map((t) => (

@@ -40,7 +40,7 @@ export function makeMaterials(theme: string) {
     ceiling: new THREE.MeshStandardMaterial({ map: surfaceTexture("ceiling", "tile"), roughness: .9 }),
     metal: new THREE.MeshStandardMaterial({ color: colorToken("metal"), roughness: .6 }),
     wood: new THREE.MeshStandardMaterial({ map: surfaceTexture("wood", "noise"), roughness: .8 }),
-    ladder: new THREE.MeshStandardMaterial({ color: "#d1bb86", emissive: "#594728", emissiveIntensity: .35, roughness: .75 }),
+    ladder: new THREE.MeshStandardMaterial({ color: "#f0d8a8", emissive: "#8a7047", emissiveIntensity: .4, roughness: .75 }),
     entity: new THREE.MeshStandardMaterial({ color: colorToken("entity"), roughness: .9 }),
     light: new THREE.MeshBasicMaterial({ color: colorToken("light") }),
     key: new THREE.MeshStandardMaterial({ color: colorToken("key"), metalness: .65, roughness: .3, emissive: colorToken("key"), emissiveIntensity: .2 }),

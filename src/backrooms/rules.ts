@@ -391,13 +391,17 @@ function route(v: Voxels, sx: number, sz: number, tx: number, tz: number, throug
   const clamp = (n: number) => Math.max(1, Math.min(SIZE - 2, Math.floor(n)));
   const start = clamp(sz) * SIZE + clamp(sx), end = clamp(tz) * SIZE + clamp(tx);
   const prev = new Int32Array(SIZE * SIZE).fill(-1), queue = [start]; prev[start] = start;
+  const blocked = (x: number, z: number) => {
+    const block = v.get(x, 0, z);
+    return !!block && !(through && block === 2);
+  };
   for (let n = 0; n < queue.length; n++) {
     const at = queue[n]; if (at === undefined) break; if (at === end) break;
     const x = at % SIZE, z = Math.floor(at / SIZE);
-    for (const [dx, dz] of ([[1,0],[-1,0],[0,1],[0,-1]] as const)) {
+    for (const [dx, dz] of ([[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]] as const)) {
       const nx = x + dx, nz = z + dz, next = nz * SIZE + nx;
       if (nx < 1 || nz < 1 || nx >= SIZE-1 || nz >= SIZE-1 || (prev[next] ?? -1) >= 0) continue;
-      const b = v.get(nx, 0, nz); if (b && !(through && b === 2)) continue;
+      if (blocked(nx, nz) || (dx !== 0 && dz !== 0 && (blocked(x + dx, z) || blocked(x, z + dz)))) continue;
       prev[next] = at; queue.push(next);
     }
   }
@@ -502,24 +506,13 @@ export function stepWorld(s: Session, players: Player[], h: number) {
     if (m.timer <= 0 || Math.hypot(m.tx - m.x, m.tz - m.z) < .6) { const at = spawnPoint(s, [], 0, 99); if (at) { m.tx = at.x; m.tz = at.z; } m.timer = 12; }
   }
   const speed = ENTITY_HUNT_SPEED;
-  const directPath = sees(s.vox, m.x, m.z, m.tx, m.tz);
-  const next = directPath ? null : route(s.vox, m.x, m.z, m.tx, m.tz, false);
+  const next = route(s.vox, m.x, m.z, m.tx, m.tz, false);
   const gx = next ? next.x + .5 : m.tx, gz = next ? next.z + .5 : m.tz;
   const dx = gx - m.x, dz = gz - m.z, length = Math.hypot(dx, dz);
   if (length > .02) {
-    const sway = directPath ? Math.sin(s.elapsed * 2.1 + m.x * .7 + m.z * .5) * (m.state === "hunt" ? .09 : .18) : 0;
-    const targetYaw = Math.atan2(dx, dz) + sway;
-    const turn = Math.atan2(Math.sin(targetYaw - m.yaw), Math.cos(targetYaw - m.yaw));
-    m.yaw += Math.max(-h * 4.5, Math.min(h * 4.5, turn));
-    const distance = Math.min(length, speed * h);
-    let nx = m.x + Math.sin(m.yaw) * distance, nz = m.z + Math.cos(m.yaw) * distance;
-    if (s.vox.get(Math.floor(nx), 0, Math.floor(nz)) || s.vox.get(Math.floor(nx), 1, Math.floor(nz))) {
-      nx = m.x + dx / length * distance;
-      nz = m.z + dz / length * distance;
-    }
-    if (!s.vox.get(Math.floor(nx), 0, Math.floor(nz)) && !s.vox.get(Math.floor(nx), 1, Math.floor(nz))) {
-      m.x = nx; m.z = nz;
-    }
+    const nx = m.x + dx / length * Math.min(length, speed * h), nz = m.z + dz / length * Math.min(length, speed * h);
+    if (next || !s.vox.get(Math.floor(nx), 0, Math.floor(nz))) { m.x = nx; m.z = nz; }
+    m.yaw = Math.atan2(dx, dz);
   }
   const trapTarget = s.pitwallTrapTarget;
   if (trapTarget) {

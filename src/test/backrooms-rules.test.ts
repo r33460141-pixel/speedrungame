@@ -19,7 +19,7 @@ describe("Backrooms hiding, loot and hunt rules", () => {
         stepWorld(s, [s.me], .05);
         expect(Math.hypot(m.x - 18.5, m.z - 10.5)).toBeCloseTo(ENTITY_HUNT_SPEED * .05, 3);
     });
-    it("steers diagonally through open space instead of following grid-straight routes", () => {
+    it("takes diagonal path steps through open space", () => {
         const s = createSession(1), m = s.monster;
         s.vox.data.fill(0);
         Object.assign(m, { x: 5.5, z: 5.5, tx: 10.5, tz: 10.5, active: true, state: "hunt", memory: 5, distracted: true });

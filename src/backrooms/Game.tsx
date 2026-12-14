@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, Expand, Play, RotateCcw, Copy, Check, LogOut, Backpack } from "lucide-react";
+import { ArrowLeft, Expand, Play, RotateCcw, Copy, Check, LogOut } from "lucide-react";
 import { BackroomsCanvas, type Live } from "./Scene";
 import {
   getLevel, applyClaim, applySnapshot, claim, createFirework, createSession, interact, LEVELS, LEVEL_IDS, completionScreen,
@@ -516,7 +516,6 @@ export function BackroomsGame() {
 
     {networked && <Button variant="ghost" size="sm" title="Copy room code" aria-label="Copy room code" onClick={() => void copyCode()} className="absolute bottom-20 right-3 z-30 font-mono">{copied ? <Check /> : <Copy />}{copied ? "Copied" : netView.code}</Button>}
 
-    {screen === "playing" && <Button variant="ghost" size="icon" title="Inventory" aria-label="Inventory" onClick={toggleInventory} className="absolute right-3 top-16 z-30"><Backpack /></Button>}
     {screen === "playing" && <InventoryHud session={s} slots={slots} selected={selected} selectedName={selectedItemName} onSelect={selectSlot} onSwap={moveSlot} onClose={toggleInventory} open={inventoryOpen} />}
     {screen !== "playing" && !(screen === "dead" && scare) && <div className="br-ui-overlay absolute inset-0 z-20 flex items-center justify-center overflow-y-auto p-4">
       <section className="br-ui-window my-auto w-full max-w-xl p-5 sm:p-7">
