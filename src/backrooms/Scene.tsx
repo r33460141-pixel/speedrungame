@@ -113,29 +113,29 @@ function KeyShape({ mats }: { mats: Materials }) {
 const LADDER_SLOTS = ["whole", "notched", "missing", "whole", "missing", "splintered", "whole", "missing", "whole"] as const;
 function Ladder({ repaired, rungsPlaced, mats }: { repaired: boolean; rungsPlaced: number; mats: Materials }) {
   return <group scale-y={VENT_FLOOR / 3.4}>
-    <Box at={[-.45, 1.7, 0]} size={[.09, 3.4, .12]} material={mats.wood} /><Box at={[.45, 1.7, 0]} size={[.09, 3.4, .12]} material={mats.wood} />
+    <Box at={[-.45, 1.7, 0]} size={[.09, 3.4, .12]} material={mats.ladder} /><Box at={[.45, 1.7, 0]} size={[.09, 3.4, .12]} material={mats.ladder} />
     {LADDER_SLOTS.map((slot, i) => {
       const missingIndex = slot === "missing" ? LADDER_SLOTS.slice(0, i + 1).filter(value => value === "missing").length - 1 : -1;
       const rungPlaced = slot === "missing" && (repaired || rungsPlaced > missingIndex);
       return <group key={i} position={[0, .25 + i * .35, 0]}>
-      {(slot === "whole" || rungPlaced) && <Box at={[0, 0, 0]} size={[.9, .08, .12]} material={mats.wood} />}
+      {(slot === "whole" || rungPlaced) && <Box at={[0, 0, 0]} size={[.9, .08, .12]} material={mats.ladder} />}
       {slot === "missing" && !rungPlaced && <>
         {/* Broken-off stubs show where a rung used to be. */}
-        <group position={[-.37, 0, 0]} rotation-z={-.35}><Box at={[0, 0, 0]} size={[.1, .07, .11]} material={mats.wood} /></group>
-        <group position={[.38, -.01, 0]} rotation-z={.5}><Box at={[0, 0, 0]} size={[.07, .06, .1]} material={mats.wood} /></group>
+        <group position={[-.37, 0, 0]} rotation-z={-.35}><Box at={[0, 0, 0]} size={[.1, .07, .11]} material={mats.ladder} /></group>
+        <group position={[.38, -.01, 0]} rotation-z={.5}><Box at={[0, 0, 0]} size={[.07, .06, .1]} material={mats.ladder} /></group>
       </>}
       {slot === "notched" && <>
         {/* A bite out of the top edge, off-centre. */}
-        <Box at={[-.26, 0, 0]} size={[.38, .08, .12]} material={mats.wood} />
-        <Box at={[.03, -.022, -.015]} size={[.2, .036, .09]} material={mats.wood} />
-        <Box at={[.29, 0, 0]} size={[.32, .08, .12]} material={mats.wood} />
+        <Box at={[-.26, 0, 0]} size={[.38, .08, .12]} material={mats.ladder} />
+        <Box at={[.03, -.022, -.015]} size={[.2, .036, .09]} material={mats.ladder} />
+        <Box at={[.29, 0, 0]} size={[.32, .08, .12]} material={mats.ladder} />
       </>}
       {slot === "splintered" && <>
         {/* The front face has split away near one rail, leaving a thin jagged end. */}
-        <Box at={[-.14, 0, 0]} size={[.62, .08, .12]} material={mats.wood} />
-        <Box at={[.24, .012, -.03]} size={[.14, .05, .06]} material={mats.wood} />
-        <Box at={[.38, -.008, -.035]} size={[.14, .034, .05]} material={mats.wood} />
-        <group position={[.2, -.05, .05]} rotation-z={-.6}><Box at={[0, 0, 0]} size={[.12, .02, .02]} material={mats.wood} /></group>
+        <Box at={[-.14, 0, 0]} size={[.62, .08, .12]} material={mats.ladder} />
+        <Box at={[.24, .012, -.03]} size={[.14, .05, .06]} material={mats.ladder} />
+        <Box at={[.38, -.008, -.035]} size={[.14, .034, .05]} material={mats.ladder} />
+        <group position={[.2, -.05, .05]} rotation-z={-.6}><Box at={[0, 0, 0]} size={[.12, .02, .02]} material={mats.ladder} /></group>
       </>}
     </group>;
     })}
@@ -197,7 +197,7 @@ function FireworkShape({ rotation }: { rotation: number }) {
 }
 
 function FireworkExplosion({ effect, session }: { effect: Session["explosions"][number]; session: Session }) {
-  const mesh = useRef<THREE.Mesh>(null);
+  const mesh = useRef<THREE.Mesh>(null), flash = useRef<THREE.Mesh>(null), smoke = useRef<THREE.Mesh>(null);
   const light = useRef<THREE.PointLight>(null);
   const y = Math.max(effect.y + .65, .9);
   const video = useMemo(() => {
@@ -221,6 +221,17 @@ function FireworkExplosion({ effect, session }: { effect: Session["explosions"][
   useFrame(({ camera }) => {
     if (mesh.current) mesh.current.quaternion.copy(camera.quaternion);
     material.uniforms["fade"].value = video.ended ? 0 : Math.max(0, Math.min(1, (FIREWORK_EFFECT_SECONDS - effect.age) / .5));
+    const flashProgress = Math.max(0, 1 - effect.age / .35);
+    if (flash.current) {
+      flash.current.scale.setScalar(.2 + flashProgress * 1.4);
+      (flash.current.material as THREE.MeshBasicMaterial).opacity = flashProgress * .9;
+    }
+    const smokeProgress = Math.min(effect.age / 1.6, 1);
+    if (smoke.current) {
+      smoke.current.position.y = y + .25 + smokeProgress * .85;
+      smoke.current.scale.setScalar(.3 + smokeProgress * .9);
+      (smoke.current.material as THREE.MeshBasicMaterial).opacity = .5 * (1 - smokeProgress);
+    }
     if (light.current) {
       const inDarkness = lightState(session.elapsed, session.timeLimit) === "dark";
       light.current.intensity = inDarkness ? 24 * Math.max(0, 1 - effect.age / 1.75) : 0;
@@ -228,8 +239,14 @@ function FireworkExplosion({ effect, session }: { effect: Session["explosions"][
   });
   return <>
     <pointLight ref={light} position={[effect.x, y, effect.z]} color="#ffb45c" intensity={0} distance={16} decay={2} />
+    <mesh ref={flash} position={[effect.x, y, effect.z]} renderOrder={19}>
+      <sphereGeometry args={[.45, 12, 10]} /><meshBasicMaterial color="#ffb238" transparent opacity={.9} depthWrite={false} toneMapped={false} />
+    </mesh>
     <mesh ref={mesh} position={[effect.x, y, effect.z]} renderOrder={20}>
       <planeGeometry args={[4.5, 4.5]} /><primitive object={material} attach="material" />
+    </mesh>
+    <mesh ref={smoke} position={[effect.x, y + .25, effect.z]} renderOrder={21}>
+      <sphereGeometry args={[.42, 12, 10]} /><meshBasicMaterial color="#b9b7b0" transparent opacity={.5} depthWrite={false} />
     </mesh>
   </>;
 }
@@ -307,7 +324,7 @@ function Scene({ live, revision, onInteraction, onEnd }: { live: Live; revision:
       const fall = s.pitwallFallStarted === null ? 0 : Math.min(1, Math.max(0, (s.elapsed - s.pitwallFallStarted) / PITWALL_TRAP_FALL_SECONDS));
       entity.current.visible = s.monster.active;
       entity.current.position.set(s.monster.x, -fall * 2.5, s.monster.z);
-      entity.current.rotation.y = usesCaptainClark(s) ? s.monster.yaw : Math.PI + Math.atan2(s.body.x - s.monster.x, s.body.z - s.monster.z);
+      entity.current.rotation.y = s.monster.yaw;
     }
     if (lamps.current) lamps.current.visible = lit;
     if (ambient.current) ambient.current.intensity = lit ? .55 : .1;

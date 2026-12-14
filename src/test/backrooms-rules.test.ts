@@ -19,6 +19,16 @@ describe("Backrooms hiding, loot and hunt rules", () => {
         stepWorld(s, [s.me], .05);
         expect(Math.hypot(m.x - 18.5, m.z - 10.5)).toBeCloseTo(ENTITY_HUNT_SPEED * .05, 3);
     });
+    it("steers diagonally through open space instead of following grid-straight routes", () => {
+        const s = createSession(1), m = s.monster;
+        s.vox.data.fill(0);
+        Object.assign(m, { x: 5.5, z: 5.5, tx: 10.5, tz: 10.5, active: true, state: "hunt", memory: 5, distracted: true });
+        Object.assign(s.me, { x: 30, z: 30, moving: false });
+        s.elapsed = 100;
+        stepWorld(s, [s.me], .05);
+        expect(m.x).toBeGreaterThan(5.5);
+        expect(m.z).toBeGreaterThan(5.5);
+    });
     it("brings Captain Clark into displayed phase 3 at 120 seconds despite unlucky spawn samples", () => {
         const s = createSession(0);
         expect(usesCaptainClark({ index: 0, elapsed: 119.99 })).toBe(false);

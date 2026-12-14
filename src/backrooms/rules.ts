@@ -502,13 +502,24 @@ export function stepWorld(s: Session, players: Player[], h: number) {
     if (m.timer <= 0 || Math.hypot(m.tx - m.x, m.tz - m.z) < .6) { const at = spawnPoint(s, [], 0, 99); if (at) { m.tx = at.x; m.tz = at.z; } m.timer = 12; }
   }
   const speed = ENTITY_HUNT_SPEED;
-  const next = route(s.vox, m.x, m.z, m.tx, m.tz, false);
+  const directPath = sees(s.vox, m.x, m.z, m.tx, m.tz);
+  const next = directPath ? null : route(s.vox, m.x, m.z, m.tx, m.tz, false);
   const gx = next ? next.x + .5 : m.tx, gz = next ? next.z + .5 : m.tz;
   const dx = gx - m.x, dz = gz - m.z, length = Math.hypot(dx, dz);
   if (length > .02) {
-    const nx = m.x + dx / length * Math.min(length, speed * h), nz = m.z + dz / length * Math.min(length, speed * h);
-    if (next || !s.vox.get(Math.floor(nx), 0, Math.floor(nz))) { m.x = nx; m.z = nz; }
-    m.yaw = Math.atan2(dx, dz);
+    const sway = directPath ? Math.sin(s.elapsed * 2.1 + m.x * .7 + m.z * .5) * (m.state === "hunt" ? .09 : .18) : 0;
+    const targetYaw = Math.atan2(dx, dz) + sway;
+    const turn = Math.atan2(Math.sin(targetYaw - m.yaw), Math.cos(targetYaw - m.yaw));
+    m.yaw += Math.max(-h * 4.5, Math.min(h * 4.5, turn));
+    const distance = Math.min(length, speed * h);
+    let nx = m.x + Math.sin(m.yaw) * distance, nz = m.z + Math.cos(m.yaw) * distance;
+    if (s.vox.get(Math.floor(nx), 0, Math.floor(nz)) || s.vox.get(Math.floor(nx), 1, Math.floor(nz))) {
+      nx = m.x + dx / length * distance;
+      nz = m.z + dz / length * distance;
+    }
+    if (!s.vox.get(Math.floor(nx), 0, Math.floor(nz)) && !s.vox.get(Math.floor(nx), 1, Math.floor(nz))) {
+      m.x = nx; m.z = nz;
+    }
   }
   const trapTarget = s.pitwallTrapTarget;
   if (trapTarget) {
