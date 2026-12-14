@@ -3,17 +3,18 @@ import { getLevel, objectiveCount, rungCount, type Session } from "./rules";
 export const INVENTORY_KEY = "KeyE";
 export const INTERACT_KEY = "KeyQ";
 export const HOTBAR_SIZE = 9;
-export type ItemKind = "fists" | "objective" | "rung";
-export const INITIAL_HOTBAR: (ItemKind | null)[] = ["fists", "objective", "rung", null, null, null, null, null, null];
+export type ItemKind = "fists" | "objective" | "rung" | "firework";
+export const INITIAL_HOTBAR: (ItemKind | null)[] = ["fists", "objective", "rung", "firework", null, null, null, null, null];
 export function itemCount(s: Session, kind: ItemKind) {
   switch (kind) {
     case "fists": return 1;
     case "objective": return objectiveCount(s);
     case "rung": return rungCount(s);
+    case "firework": return s.inv.fireworks;
   }
 }
 export function itemName(s: Session, kind: ItemKind) {
-  return { fists: "Fists", objective: getLevel(s.index).item || "Objective", rung: "Ladder rungs" }[kind];
+  return { fists: "Fists", objective: getLevel(s.index).item || "Objective", rung: "Ladder rungs", firework: "Firework" }[kind];
 }
 export function hotbarIndex(code: string) {
   const match = /^Digit([1-9])$/.exec(code);

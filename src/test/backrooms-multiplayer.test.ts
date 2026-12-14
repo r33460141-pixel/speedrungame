@@ -27,12 +27,15 @@ describe("Backrooms shared rooms", () => {
     const host = createSession(2, 123), guest = createSession(2, 123);
     guest.host = false;
     host.collected.push("item-0"); host.opened.push("drawer-2"); host.repaired = true;
-    host.monster.active = true; host.monster.x = 12; host.monster.z = 14;
+    host.monster.active = true; host.monster.x = 12; host.monster.z = 14; host.monster.distracted = true;
+    host.inv.fireworks = 2;
     expect(applySnapshot(guest, snapshot(host))).toBe(true);
     expect(guest.collected).toContain("item-0");
     expect(guest.opened).toContain("drawer-2");
     expect(guest.goal).toEqual({ x: 12, z: 14 });
     expect(guest.monster.active).toBe(true);
+    expect(guest.monster.distracted).toBe(true);
+    expect(guest.inv.fireworks).toBe(2);
     expect(applySnapshot(guest, { ...snapshot(host), sd: 999 })).toBe(false);
   });
 
@@ -55,6 +58,12 @@ describe("Backrooms shared rooms", () => {
 
   it("rejects removed block placement packets", () => {
     expect(actionSchema.safeParse({ kind: "block", key: "5,0,5" }).success).toBe(false);
+  });
+  it("accepts only bounded multiplayer firework throws", () => {
+    const action = { kind: "firework", shooter: "player-1", index: 0, seed: 5, yaw: 0, pitch: .4 };
+    expect(actionSchema.safeParse(action).success).toBe(true);
+    expect(actionSchema.safeParse({ ...action, pitch: 2 }).success).toBe(false);
+    expect(actionSchema.safeParse({ ...action, seed: -1 }).success).toBe(false);
   });
 
   it("replaces an old wander timer with the intended stun duration", () => {

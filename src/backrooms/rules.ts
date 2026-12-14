@@ -32,25 +32,33 @@ export const PHASES = [
   { name: "Final hunt", info: "It will not give up. Get out now." },
 ] as const;
 export const DESK_SURVIVAL = 0.75, PEEK_SECONDS = 3;
-export interface Prop { id: string; kind: "objective" | "rung" | "ladder" | "exit" | Loot; x: number; y: number; z: number }
+export interface Prop { id: string; kind: "objective" | "rung" | "firework" | "ladder" | "exit" | Loot; x: number; y: number; z: number }
 export interface Spot { x: number; z: number }
 export interface Player { id: string; name: string; x: number; y: number; z: number; yaw: number; alive: boolean; hide: string | null; moving: boolean; sprint: boolean; crouch: boolean }
 export interface Monster {
   x: number; z: number; yaw: number; active: boolean; state: "wander" | "hunt" | "peek" | "stun"; timer: number; tx: number; tz: number;
-  memory: number; victim: string | null; passed: string[]; cycle: number;
+  memory: number; victim: string | null; passed: string[]; cycle: number; distracted: boolean;
   clarkHits: number; crouched: boolean;
 }
 export type Loot = "gun" | "ammo";
 export const AMMO_PACK = 10, MAGAZINE_SIZE = 10, RELOAD_SECONDS = 2.4;
 export { DESK_TOP } from "./furniture";
-export interface Inventory { gun: boolean; ammo: number; loaded: number; reloadLeft: number }
-export type GameEvent = { type: "spawn" } | { type: "kill"; id: string } | { type: "found"; id: string } | { type: "missed"; id: string } | { type: "scare" } | { type: "noise" };
+export interface Inventory { gun: boolean; ammo: number; loaded: number; reloadLeft: number; fireworks: number }
+export interface FireworkProjectile { id: string; owner: string; x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number }
+export interface FireworkExplosion { id: string; x: number; y: number; z: number; age: number }
+export type GameEvent =
+  | { type: "spawn" } | { type: "kill"; id: string } | { type: "found"; id: string } | { type: "missed"; id: string }
+  | { type: "scare" } | { type: "noise" }
+  | { type: "firework-thrown"; projectile: FireworkProjectile }
+  | { type: "firework-exploded"; id: string; x: number; y: number; z: number }
+  | { type: "player-stunned"; id: string; shooter: string };
 export interface Session {
   index: number; seed: number; elapsed: number; timeLimit: number; collected: string[]; repaired: boolean; climbed: boolean;
   dead: boolean; complete: boolean; failed: boolean; body: Body; monster: Monster; props: Prop[]; vox: BackroomsVoxels;
   // Shared-world state. The host owns the character, the clock and the dead list.
   host: boolean; me: Player; others: Player[]; kills: string[]; hide: string | null;
   lockers: Spot[]; desks: Spot[]; opened: string[]; inv: Inventory;
+  projectiles: FireworkProjectile[]; explosions: FireworkExplosion[]; nextFireworkId: number;
   noises: { x: number; z: number; r: number }[]; events: GameEvent[]; rand: () => number; goal: { x: number; z: number } | null;
   playerStunUntil: number;
   scareAt: number; dropTimes: Record<string, number>;
@@ -109,12 +117,13 @@ export function createSession(index = 0, seed = 1, timeLimit = DEFAULT_TIME_LIMI
   const mx = index === 7 ? 18 : 29, mz = index === 7 ? 1.5 : 28;
   const session: Session = { index, seed, elapsed: 0, timeLimit, collected: [], repaired: false, climbed: false, dead: false, complete: false, failed: false,
     body, props, vox: v,
-    monster: { x: mx, z: mz, yaw: 0, active: run, state: run ? "hunt" : "wander", timer: 0, tx: mx, tz: mz, memory: 0, victim: null, passed: [], cycle: -1, clarkHits: 0, crouched: false },
+    monster: { x: mx, z: mz, yaw: 0, active: run, state: run ? "hunt" : "wander", timer: 0, tx: mx, tz: mz, memory: 0, victim: null, passed: [], cycle: -1, distracted: false, clarkHits: 0, crouched: false },
     host: true, me: { id: "local", name: "You", x: body.x, y: 0, z: body.z, yaw: Math.PI, alive: true, hide: null, moving: false, sprint: false, crouch: false },
     others: [], kills: [], hide: null,
     lockers: [], desks: spots(([[13, 6], [31, 25], [21, 12], [8, 33]] as const)),
     opened: [],
-    inv: { gun: false, ammo: 0, loaded: 0, reloadLeft: 0 }, noises: [], events: [], rand: rng(seed * 31 + index + 7), goal: null,
+    inv: { gun: false, ammo: 0, loaded: 0, reloadLeft: 0, fireworks: 0 }, projectiles: [], explosions: [], nextFireworkId: 0,
+    noises: [], events: [], rand: rng(seed * 31 + index + 7), goal: null,
     playerStunUntil: 0, dropTimes: {}, scareAt: 10 + r() * 8 };
   if (index === 0) {
     v.size = MAP_TRANSFORM.size; v.data = new Uint8Array(v.size * v.size * (WALL_H + 2));
@@ -134,6 +143,15 @@ export function createSession(index = 0, seed = 1, timeLimit = DEFAULT_TIME_LIMI
     session.desks.push({ x: p.x, z: p.z }); p.y = DESK_TOP + (p.kind === "rung" || index === 0 ? .045 : .325);
   }
   session.desks = session.desks.filter((d, i, list) => list.findIndex(other => other.x === d.x && other.z === d.z) === i);
+  const fireworkDeskIndexes = [...new Set([0, Math.floor((session.desks.length - 1) / 2)])];
+  for (const [slot, deskIndex] of fireworkDeskIndexes.entries()) {
+    const desk = session.desks[deskIndex];
+    if (!desk) continue;
+    session.props.push(
+      { id: `firework-table-${slot}`, kind: "firework", x: desk.x, y: DESK_TOP + .325, z: desk.z },
+      { id: `drawer-loot-${deskIndex}`, kind: "firework", x: desk.x + DRAWER_X, y: DRAWER_Y, z: desk.z + .65 },
+    );
+  }
   const baseCollision = v.collisionAt;
   v.collisionAt = (x, y, z) => {
     if (baseCollision ? baseCollision(x, y, z) : voxelCollision(v, x, y, z)) return true;
@@ -194,6 +212,11 @@ export function interact(s: Session): string {
     s.collected.push(p.id);
     return p.kind === "rung" ? "Ladder rung found" : `${getLevel(s.index).item} ${objectiveCount(s)}/${getLevel(s.index).required}`;
   }
+  if (p.kind === "firework") {
+    s.collected.push(p.id);
+    s.inv.fireworks++;
+    return "Firework picked up";
+  }
   if (p.kind === "ladder") {
     if (!s.repaired) {
       if (rungCount(s) < 3) return "Find all 3 ladder rungs first";
@@ -230,6 +253,7 @@ export function stepReload(s: Session, dt: number) {
 }
 export const PLAYER_STUN_SECONDS = 5;
 export function playerIsStunned(s: Session, now = Date.now()) { return now < s.playerStunUntil; }
+export const FIREWORK_STUN_SECONDS = 5, FIREWORK_BLAST_RADIUS = 2.8, FIREWORK_EFFECT_SECONDS = 4;
 export interface PlayerShot { shooter: string; target: string; index: number; seed: number }
 export function applyPlayerShot(s: Session, shot: PlayerShot, now = Date.now()) {
   if (shot.index !== s.index || shot.seed !== s.seed || shot.target !== s.me.id || shot.shooter === s.me.id ||
@@ -238,6 +262,64 @@ export function applyPlayerShot(s: Session, shot: PlayerShot, now = Date.now()) 
   s.body.vx = s.body.vz = 0;
   s.me.moving = s.me.sprint = false;
   return true;
+}
+export function createFirework(s: Session, shooter: string, yaw: number, pitch: number): FireworkProjectile | null {
+  if (s.inv.fireworks <= 0 || s.dead || s.complete || s.failed) return null;
+  const player = shooter === s.me.id ? s.me : s.others.find(p => p.id === shooter);
+  if (!player?.alive) return null;
+  const [fx, fy, fz] = forward(yaw, pitch);
+  s.inv.fireworks--;
+  return {
+    id: `fw-${s.seed}-${s.nextFireworkId++}`, owner: shooter,
+    x: player.x, y: player.y + (player.crouch ? .8 : 1.15), z: player.z,
+    vx: fx * 12, vy: fy * 12 + 2.4, vz: fz * 12, age: 0,
+  };
+}
+function explodeFirework(s: Session, p: FireworkProjectile) {
+  s.projectiles = s.projectiles.filter(projectile => projectile.id !== p.id);
+  const m = s.monster, monsterDistance = Math.hypot(m.x - p.x, m.z - p.z);
+  m.tx = p.x; m.tz = p.z; m.memory = 8; m.distracted = true;
+  if (m.active) {
+    if (monsterDistance <= FIREWORK_BLAST_RADIUS) stunMonster(s, FIREWORK_STUN_SECONDS);
+    else if (m.state !== "stun") m.state = "hunt";
+  }
+  s.events.push({ type: "firework-exploded", id: p.id, x: p.x, y: p.y, z: p.z });
+  for (const player of [s.me, ...s.others]) {
+    if (player.id === p.owner || !player.alive || Math.abs(player.y - p.y) > 2.2 ||
+        Math.hypot(player.x - p.x, player.z - p.z) > FIREWORK_BLAST_RADIUS) continue;
+    s.events.push({ type: "player-stunned", id: player.id, shooter: p.owner });
+  }
+}
+export function stepFireworks(s: Session, dt: number, authoritative = s.host) {
+  const h = Math.max(0, Math.min(dt, .05));
+  for (const effect of s.explosions) effect.age += h;
+  s.explosions = s.explosions.filter(effect => effect.age < FIREWORK_EFFECT_SECONDS);
+  for (const projectile of [...s.projectiles]) {
+    const steps = Math.max(1, Math.ceil(h / .01)), slice = h / steps;
+    let impact = false;
+    for (let i = 0; i < steps; i++) {
+      projectile.age += slice;
+      projectile.x += projectile.vx * slice;
+      projectile.y += projectile.vy * slice;
+      projectile.z += projectile.vz * slice;
+      projectile.vy -= 9.8 * slice;
+      if (!authoritative) continue;
+      const blocked = projectile.y <= .08 ||
+        s.vox.get(Math.floor(projectile.x), Math.floor(projectile.y), Math.floor(projectile.z));
+      const hitsMonster = s.monster.active && projectile.y < 2.6 &&
+        Math.hypot(projectile.x - s.monster.x, projectile.z - s.monster.z) < .85;
+      const hitsPlayer = [s.me, ...s.others].some(player =>
+        player.alive && player.id !== projectile.owner &&
+        projectile.y >= player.y && projectile.y <= player.y + (player.crouch ? .95 : PLAYER_H) &&
+        Math.hypot(projectile.x - player.x, projectile.z - player.z) < .7);
+      if (blocked || hitsMonster || hitsPlayer || projectile.age >= 2.4) {
+        impact = true;
+        break;
+      }
+    }
+    if (impact) explodeFirework(s, projectile);
+    else if (!authoritative && projectile.age >= 2.5) s.projectiles = s.projectiles.filter(p => p.id !== projectile.id);
+  }
 }
 // The nearest unobstructed player or character is hit; pistol shots never kill.
 export function shoot(s: Session, yaw: number, pitch: number): { fired: boolean; hit: boolean; playerId?: string } {
@@ -333,11 +415,14 @@ export function stepWorld(s: Session, players: Player[], h: number) {
     const deadline = phase >= 3 && usesCaptainClark(s);
     if (phase < 1 || (!deadline && light !== "dark")) return;
     const at = spawnPoint(s, alive, 12, 99, deadline); if (!at) return;
-    m.x = m.tx = at.x; m.z = m.tz = at.z; m.active = true; s.events.push({ type: "spawn" });
+    m.x = at.x; m.z = at.z;
+    if (!m.distracted) { m.tx = at.x; m.tz = at.z; }
+    else m.state = "hunt";
+    m.active = true; s.events.push({ type: "spawn" });
   }
   m.passed = m.passed.filter((id) => players.find((p) => p.id === id)?.hide?.startsWith("desk"));
   const dist = (p: { x: number; z: number }) => Math.hypot(p.x - m.x, p.z - m.z);
-  if (m.state === "stun") { m.timer -= h; if (m.timer <= 0) { m.state = "wander"; m.timer = 0; } s.noises.length = 0; return; }
+  if (m.state === "stun") { m.timer -= h; if (m.timer <= 0) { m.state = m.distracted ? "hunt" : "wander"; m.timer = 0; } s.noises.length = 0; return; }
   if (m.state === "peek") {
     const v = alive.find((p) => p.id === m.victim);
     if (v && dist(v) < 2.6) {
@@ -359,7 +444,13 @@ export function stepWorld(s: Session, players: Player[], h: number) {
   }
   const noise = s.noises.find((n) => dist(n) < n.r); s.noises.length = 0;
   const target = best ?? noise;
-  if (target) { m.tx = target.x; m.tz = target.z; m.memory = phase >= 3 ? 10 : 6; m.state = "hunt"; }
+  if (m.distracted) {
+    m.memory -= h;
+    if (m.memory <= 0 || Math.hypot(m.tx - m.x, m.tz - m.z) < .75) {
+      m.distracted = false; m.state = "wander"; m.timer = 0;
+    } else m.state = "hunt";
+  }
+  else if (target) { m.tx = target.x; m.tz = target.z; m.memory = phase >= 3 ? 10 : 6; m.state = "hunt"; }
   else if (m.state === "hunt") { m.memory -= h; if (m.memory <= 0 || Math.hypot(m.tx - m.x, m.tz - m.z) < .6) { m.state = "wander"; m.timer = 0; } }
   if (m.state === "wander") {
     const cycle = Math.floor((s.elapsed - s.timeLimit / 5 + 2.5) / 30);
@@ -437,6 +528,7 @@ export function stepSession(s: Session, c: Controls, dt: number) {
   s.me.alive = !s.dead;
   if (s.host) stepWorld(s, [s.me, ...s.others], h);
   else if (s.goal) { const m = s.monster, k = Math.min(1, h * 12); m.x += (s.goal.x - m.x) * k; m.z += (s.goal.z - m.z) * k; }
+  stepFireworks(s, h);
   if (s.kills.includes(s.me.id)) { s.dead = true; s.me.alive = false; s.hide = null; }
 }
 // A slow frame runs several short steps, so the clock and movement keep real-time pace
@@ -445,14 +537,14 @@ export function advanceSession(s: Session, c: Controls, dt: number) {
   for (let rest = Math.min(dt, .25); rest > 1e-6; rest -= .05) stepSession(s, c, Math.min(rest, .05));
 }
 // What the host sends to everyone else, and how the others take it in.
-export interface Snapshot { i: number; sd: number; e: number; timeLimit: number; m: Monster; c: string[]; o: string[]; r: boolean; k: string[]; done: boolean; failed: boolean }
+export interface Snapshot { i: number; sd: number; e: number; timeLimit: number; m: Monster; c: string[]; o: string[]; r: boolean; k: string[]; fw: number; done: boolean; failed: boolean }
 export function snapshot(s: Session): Snapshot {
-  return { i: s.index, sd: s.seed, e: s.elapsed, timeLimit: s.timeLimit, m: s.monster, c: s.collected, o: s.opened, r: s.repaired, k: s.kills, done: s.complete, failed: s.failed };
+  return { i: s.index, sd: s.seed, e: s.elapsed, timeLimit: s.timeLimit, m: s.monster, c: s.collected, o: s.opened, r: s.repaired, k: s.kills, fw: s.inv.fireworks, done: s.complete, failed: s.failed };
 }
 const union = (a: string[], b: string[]) => [...new Set([...a, ...b])];
 export function applySnapshot(s: Session, w: Snapshot) {
   if (w.i !== s.index || w.sd !== s.seed || !validTimeLimitSeconds(w.timeLimit)) return false;
-  s.elapsed = w.e; s.timeLimit = w.timeLimit; s.collected = union(s.collected, w.c); s.opened = union(s.opened, w.o);
+  s.elapsed = w.e; s.timeLimit = w.timeLimit; s.collected = union(s.collected, w.c); s.opened = union(s.opened, w.o); s.inv.fireworks = w.fw;
   s.repaired ||= w.r; s.kills = w.k; s.failed = w.failed; if (w.done) s.complete = true;
   const jump = !s.monster.active || Math.hypot(w.m.x - s.monster.x, w.m.z - s.monster.z) > 6;
   s.goal = { x: w.m.x, z: w.m.z };
@@ -464,6 +556,8 @@ export interface Claim { c: string[]; o: string[]; r: boolean; done: boolean }
 export function claim(s: Session): Claim { return { c: s.collected, o: s.opened, r: s.repaired, done: s.complete }; }
 export function applyClaim(s: Session, k: Claim) {
   const known = new Set([...s.props.map((p) => p.id), ...s.desks.map((_, i) => `drawer-${i}`)]);
+  const newFireworks = k.c.filter(id => !s.collected.includes(id) && s.props.some(p => p.id === id && p.kind === "firework")).length;
   s.collected = union(s.collected, k.c.filter((id) => known.has(id))); s.opened = union(s.opened, k.o.filter((id) => known.has(id)));
+  s.inv.fireworks += newFireworks;
   s.repaired ||= !!k.r; if (k.done) s.complete = true;
 }

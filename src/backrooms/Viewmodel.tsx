@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { Suspense, useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 import * as THREE from "three";
@@ -7,6 +7,7 @@ import fistsAsset from "@/assets/models/supplied-fists.glb.asset.json";
 import { colorToken } from "./materials";
 import { FIST_WIDTH, FIST_DISTANCE, FIST_HEIGHT, fistDistance } from "./animation";
 import { isMesh, visibleBounds, ARM_LENGTH_SCALE, ARM_THICKNESS_SCALE } from "./viewmodel-rig";
+import { FireworkModel } from "./FireworkModel";
 import type { Live } from "./Scene";
 
 function prepareMesh(o: THREE.Mesh, sleeves: boolean) {
@@ -78,6 +79,37 @@ function Fists({ live }: { live: Live }) {
   return <primitive object={model.wrapper} />;
 }
 
+function HeldRung({ live }: { live: Live }) {
+  const group = useRef<THREE.Group>(null), mesh = useRef<THREE.Mesh>(null);
+  useEffect(() => { mesh.current?.layers.set(1); }, []);
+  useFrame(() => {
+    if (group.current) group.current.visible = live.heldItem === "rung" && live.session.collected.some(id => id.startsWith("rung-"));
+  });
+  return <group ref={group} position={[.28, .62, -.78]} rotation={[0, -.2, -.15]}>
+    <mesh ref={mesh}><boxGeometry args={[.68, .09, .09]} /><meshStandardMaterial color={colorToken("wood")} depthTest depthWrite /></mesh>
+  </group>;
+}
+
+function HeldFirework({ live }: { live: Live }) {
+  const group = useRef<THREE.Group>(null);
+  const motion = useRef({ serial: live.fireworkThrow ?? 0, age: 1 });
+  useFrame((_, delta) => {
+    const item = group.current;
+    if (!item) return;
+    if (motion.current.serial !== (live.fireworkThrow ?? 0)) {
+      motion.current.serial = live.fireworkThrow ?? 0;
+      motion.current.age = 0;
+    } else motion.current.age += Math.min(delta, .05);
+    const t = Math.max(0, 1 - motion.current.age / .28);
+    item.visible = live.heldItem === "firework" && live.session.inv.fireworks > 0;
+    item.position.set(.3 + t * .3, .7 + t * .12, -.78 - t * .55);
+    item.rotation.set(t * -.8, -.2, t * .35);
+  });
+  return <group ref={group}>
+    <FireworkModel size={.43} layer={1} />
+  </group>;
+}
+
 // Draw hands with real depth relationships, but after the world so walls cannot cut them off.
 function ViewmodelPass() {
   const initialized = useRef<THREE.Scene | null>(null);
@@ -100,5 +132,5 @@ function ViewmodelPass() {
   return null;
 }
 export function Viewmodel({ live }: { live: Live }) {
-  return <><ViewmodelPass /><Fists live={live} /></>;
+  return <><ViewmodelPass /><Fists live={live} /><HeldRung live={live} /><Suspense fallback={null}><HeldFirework live={live} /></Suspense></>;
 }

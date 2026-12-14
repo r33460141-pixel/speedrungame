@@ -6,7 +6,7 @@ import { useGLTF, useAnimations } from "@react-three/drei";
 import { USDLoader } from "three/examples/jsm/loaders/USDLoader.js";
 import { SkeletonUtils } from "three-stdlib";
 import { SIZE, WALL_H } from "@/game/maze";
-import { LEVELS, usesCaptainClark, lightState, advanceSession, nearby, nearThing, visibleProp, type Session, type Controls, type Player } from "./rules";
+import { LEVELS, FIREWORK_EFFECT_SECONDS, usesCaptainClark, lightState, advanceSession, dropPose, nearby, nearThing, visibleProp, type Session, type Controls, type Player } from "./rules";
 import { colorToken, makeMaterials, type Materials } from "./materials";
 import entityModel from "@/assets/models/supplied-entity.glb.asset.json";
 import clarkRunningAsset from "@/assets/models/supplied-clark.glb.asset.json";
@@ -25,6 +25,9 @@ import { RenderBudget } from "@/game/RenderBudget";
 import { NearbyLights } from "./NearbyLights";
 import { preloadItemArtwork } from "./ItemArtwork";
 import { lightsLit } from "@/game/render-performance";
+import { FireworkModel, fireworkModelUrl } from "./FireworkModel";
+import fireworkVideoUrl from "@/assets/models/vecteezy_bomb-throw-explosion-animation-effect-on-green-screen_60569406.mp4?url";
+import type { ItemKind } from "./inventory";
 
 function FallbackCharacter({ monster = false }: { monster?: boolean }) {
   return <mesh position={[0, monster ? 1.2 : .98, 0]}>
@@ -61,7 +64,7 @@ function MonsterModel({ url }: { url: string }) {
   return <primitive object={clone} />;
 }
 
-export interface Live { session: Session; controls: Controls; pitch: number; paused: boolean; use: boolean; touchX: number; touchY: number; shot?: number; punch?: number; inspect?: number; aiming?: boolean; unarmed?: boolean }
+export interface Live { session: Session; controls: Controls; pitch: number; paused: boolean; use: boolean; touchX: number; touchY: number; shot?: number; punch?: number; inspect?: number; aiming?: boolean; unarmed?: boolean; heldItem?: ItemKind | null; fireworkThrow?: number }
 function Architecture({ s, mats, revision }: { s: Session; mats: Materials; revision: number }) {
   const walls = useRef<THREE.InstancedMesh>(null), floors = useRef<THREE.InstancedMesh>(null), ceilings = useRef<THREE.InstancedMesh>(null);
   useLayoutEffect(() => {
@@ -148,17 +151,23 @@ function Props({ s, mats }: { s: Session; mats: Materials }) {
         {[0, 2, 4, 6].map((z) => <Box key={z} at={[0, 2.16, z - 3]} size={[2, .03, .15]} material={mats.light} />)}
       </group>
     </>}
-    {s.props.filter((p) => visibleProp(s, p)).map((p) => <group key={p.id} position={[p.x, p.y, p.z]}>
+    {s.props.filter((p) => visibleProp(s, p)).map((p) => {
+      const pose = dropPose(s, p);
+      return <group key={p.id} position={[pose.x, pose.y, pose.z]}>
       {p.kind === "objective" && (s.index === 0 ? <>
         <ModelBoundary assetUrl={keyAsset.url} fallback={<KeyShape mats={mats} />}><Suspense fallback={<KeyShape mats={mats} />}><UploadedProp kind="key" /></Suspense></ModelBoundary>
       </> : <><Box at={[0, 0, 0]} size={[.55, .65, .16]} material={mats.metal} /><Box at={[0, .06, .1]} size={[.3, .35, .06]} material={mats.key} /></>)}
       {p.kind === "rung" && <Box at={[0, 0, 0]} size={[.75, .09, .09]} material={mats.wood} />}
+      {p.kind === "firework" && <ModelBoundary assetUrl={fireworkModelUrl} fallback={<FireworkShape />}>
+        <Suspense fallback={<FireworkShape />}><FireworkModel size={p.id.startsWith("drawer-loot-") ? .34 : .65} /></Suspense>
+      </ModelBoundary>}
       {p.kind === "ladder" && <Ladder repaired={s.repaired} mats={mats} />}
       {p.kind === "exit" && <>
         {s.index !== 0 && <Box at={[0, 1.15, .25]} size={[1.7, 2.3, .18]} material={mats.metal} />}
         <Box at={[0, 2.45, .12]} size={[1.5, .22, .07]} material={s.index === 0 ? mats.ceiling : mats.exit} />
       </>}
-    </group>)}
+      </group>;
+    })}
     {s.desks.map(({ x, z }, i) => <group key={`desk-${i}`} position={[x, 0, z]}>
       <ModelBoundary assetUrl={deskAsset.url} fallback={null}><Suspense fallback={null}><UploadedDesk open={s.opened.includes(`drawer-${i}`)} /></Suspense></ModelBoundary>
     </group>)}
@@ -172,6 +181,64 @@ function Props({ s, mats }: { s: Session; mats: Materials }) {
       <Box at={[0, .9, 2.01]} size={[.8, 1.8, .06]} material={mats.metal} />
     </group>)}
   </group>;
+}
+
+function FireworkShape() {
+  return <group rotation-z={Math.PI / 2}>
+    <mesh><cylinderGeometry args={[.1, .1, .55, 8]} /><meshStandardMaterial color="#a83232" /></mesh>
+    <mesh position={[0, .3, 0]}><sphereGeometry args={[.07, 6, 4]} /><meshStandardMaterial color="#d5aa54" /></mesh>
+  </group>;
+}
+
+function FireworkExplosion({ effect }: { effect: Session["explosions"][number] }) {
+  const mesh = useRef<THREE.Mesh>(null);
+  const video = useMemo(() => {
+    const element = document.createElement("video");
+    element.src = fireworkVideoUrl; element.muted = true; element.loop = false; element.playsInline = true; element.preload = "auto";
+    return element;
+  }, []);
+  const texture = useMemo(() => {
+    const result = new THREE.VideoTexture(video); result.colorSpace = THREE.SRGBColorSpace; return result;
+  }, [video]);
+  const material = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: { map: { value: texture }, fade: { value: 1 } },
+    vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    fragmentShader: "uniform sampler2D map; uniform float fade; varying vec2 vUv; void main() { vec4 color = texture2D(map, vUv); float green = max(0.0, color.g - max(color.r, color.b)); float alpha = 1.0 - smoothstep(0.08, 0.24, green); gl_FragColor = vec4(color.rgb, color.a * alpha * fade); }",
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+  }), [texture]);
+  useEffect(() => {
+    void video.play().catch(error => console.error("Could not play the Backrooms firework animation", error));
+    return () => { video.pause(); video.removeAttribute("src"); video.load(); texture.dispose(); material.dispose(); };
+  }, [video, texture, material]);
+  useFrame(({ camera }) => {
+    if (!mesh.current) return;
+    mesh.current.quaternion.copy(camera.quaternion);
+    material.uniforms["fade"].value = video.ended ? 0 : Math.max(0, Math.min(1, (FIREWORK_EFFECT_SECONDS - effect.age) / .5));
+  });
+  return <mesh ref={mesh} position={[effect.x, effect.y, effect.z]} renderOrder={20}>
+    <planeGeometry args={[3.5, 3.5]} /><primitive object={material} attach="material" />
+  </mesh>;
+}
+
+function FireworkEffects({ session }: { session: Session }) {
+  const projectiles = useRef(new Map<string, THREE.Group>());
+  useFrame(() => {
+    for (const projectile of session.projectiles) {
+      const object = projectiles.current.get(projectile.id);
+      if (!object) continue;
+      object.position.set(projectile.x, projectile.y, projectile.z);
+      object.rotation.set(projectile.age * 8, projectile.age * 11, projectile.age * 5);
+    }
+  });
+  return <>
+    {session.projectiles.map(projectile => <group key={projectile.id} ref={object => {
+      if (object) projectiles.current.set(projectile.id, object);
+      else projectiles.current.delete(projectile.id);
+    }}>
+      <FireworkModel size={.42} />
+    </group>)}
+    {session.explosions.map(effect => <FireworkExplosion key={effect.id} effect={effect} />)}
+  </>;
 }
 
 function Scene({ live, revision, onInteraction, onEnd }: { live: Live; revision: number; onInteraction: () => void; onEnd: () => void }) {
@@ -238,7 +305,7 @@ function Scene({ live, revision, onInteraction, onEnd }: { live: Live; revision:
       glReady.current?.setAttribute("data-death-ready", "1");
     }
     const p = nearby(s), thing = nearThing(s);
-    const text = p ? p.kind === "exit" ? s.index === 0 ? "Q · Open exit door" : "Q · Exit" : p.kind === "ladder" ? s.repaired ? s.body.y >= VENT_FLOOR - .1 ? "Q · Descend ladder" : "Q · Climb ladder" : "Q · Repair ladder" : `Q · ${p.kind === "rung" ? "Ladder rung" : level.item}` : thing ? s.opened.includes(`drawer-${thing.i}`) ? "Open drawer" : "Q · Open drawer" : "";
+    const text = p ? p.kind === "exit" ? s.index === 0 ? "Q · Open exit door" : "Q · Exit" : p.kind === "ladder" ? s.repaired ? s.body.y >= VENT_FLOOR - .1 ? "Q · Descend ladder" : "Q · Climb ladder" : "Q · Repair ladder" : `Q · ${p.kind === "rung" ? "Ladder rung" : p.kind === "firework" ? "Firework" : level.item}` : thing ? s.opened.includes(`drawer-${thing.i}`) ? "Open drawer" : "Q · Open drawer" : "";
     if (text !== prompt.current) { prompt.current = text; const el = document.getElementById("backrooms-prompt"); if (el) el.textContent = text; }
   });
   const clark = usesCaptainClark(s);
@@ -249,6 +316,7 @@ function Scene({ live, revision, onInteraction, onEnd }: { live: Live; revision:
     <directionalLight position={[10, 20, 5]} intensity={level.theme === "hills" ? 2 : .3} />
     {s.index === 0 ? <ModelBoundary assetUrl={mapAsset.url} fallback={<FallbackMap session={s} mats={mats} />}><Suspense fallback={<FallbackMap session={s} mats={mats} />}><ImportedMap session={s} /></Suspense></ModelBoundary> : <Architecture s={s} mats={mats} revision={revision} />}
     <Props s={s} mats={mats} />
+    <FireworkEffects session={s} />
     {s.others.map((player) => <RemotePlayer key={player.id} player={player} />)}
     <group ref={lamps}>
       {[5, 16, 27, 34].flatMap((z) => [7, 27].map((x) => <group key={`${x},${z}`} position={[x, 4.85, z]}>
@@ -269,7 +337,7 @@ function Scene({ live, revision, onInteraction, onEnd }: { live: Live; revision:
 export function BackroomsCanvas(props: { live: Live; revision: number; onInteraction: () => void; onEnd: () => void }) {
   // Fetch models that only appear mid-run while the briefing is still on screen.
   useEffect(() => {
-    for (const url of [fistsAsset.url, keyAsset.url]) useGLTF.preload(url);
+    for (const url of [fistsAsset.url, keyAsset.url, fireworkModelUrl]) useGLTF.preload(url);
     // Other explorers wear this suit.
     useLoader.preload(USDLoader, playerAsset.url);
     preloadItemArtwork();

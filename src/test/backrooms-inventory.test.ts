@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { DESK_TOP, createSession, interact, reload, stepReload, shoot, applySnapshot, snapshot, applyClaim, claim } from "@/backrooms/rules";
+import { DESK_TOP, FIREWORK_STUN_SECONDS, createFirework, createSession, dropPose, interact, reload, stepFireworks, stepReload, shoot, applySnapshot, snapshot, applyClaim, claim, visibleProp } from "@/backrooms/rules";
+import { INITIAL_HOTBAR, itemCount } from "@/backrooms/inventory";
+import { DRAWER_Y } from "@/backrooms/furniture";
 import { inVent, VENT_FLOOR } from "@/backrooms/uploaded-map";
 describe("Backrooms physical inventory", () => {
     it("spawns exactly one key in the vent, never on a table", () => {
@@ -12,12 +14,59 @@ describe("Backrooms physical inventory", () => {
             expect(s.desks.some(d => d.x === p.x && d.z === p.z)).toBe(false);
         }
     });
-    it("spawns no guns or ammo in any level or drawer", () => {
+    it("spawns fireworks on desks and in drawers without legacy guns or ammo", () => {
         for (let index = 0; index < 8; index++) {
             const s = createSession(index, 1);
             expect(s.props.some(p => p.kind === "gun" || p.kind === "ammo")).toBe(false);
-            expect(s.props.some(p => p.id.startsWith("loot-") || p.id.startsWith("drawer-loot-"))).toBe(false);
+            const fireworks = s.props.filter(p => p.kind === "firework");
+            if (index === 7) { expect(fireworks).toHaveLength(0); continue; }
+            const tableItems = fireworks.filter(p => p.id.startsWith("firework-table-"));
+            const drawerItems = fireworks.filter(p => p.id.startsWith("drawer-loot-"));
+            expect(tableItems).toHaveLength(2);
+            expect(drawerItems).toHaveLength(2);
+            for (const p of tableItems) {
+                expect(p.y - .325).toBe(DESK_TOP);
+                expect(s.desks.some(d => d.x === p.x && d.z === p.z)).toBe(true);
+            }
+            for (const p of drawerItems) {
+                expect(visibleProp(s, p)).toBe(false);
+                expect(dropPose(s, p)).toEqual({ x: p.x, y: DRAWER_Y, z: p.z });
+                s.opened.push(p.id.replace("drawer-loot-", "drawer-"));
+                expect(visibleProp(s, p)).toBe(true);
+            }
         }
+    });
+    it("collects firework stock and replicates it through host claims and snapshots", () => {
+        const host = createSession(1, 3), guest = createSession(1, 3);
+        guest.host = false;
+        const p = guest.props.find(prop => prop.id.startsWith("firework-table-"));
+        if (!p) throw new Error("Missing desk firework");
+        Object.assign(guest.body, { x: p.x, y: 0, z: p.z });
+        expect(interact(guest)).toBe("Firework picked up");
+        expect(guest.inv.fireworks).toBe(1);
+        expect(itemCount(guest, "firework")).toBe(1);
+        expect(INITIAL_HOTBAR).toContain("firework");
+        applyClaim(host, claim(guest));
+        expect(host.inv.fireworks).toBe(1);
+        const nextGuest = createSession(1, 3);
+        expect(applySnapshot(nextGuest, snapshot(host))).toBe(true);
+        expect(nextGuest.inv.fireworks).toBe(1);
+    });
+    it("stuns nearby monsters and other players for five seconds and distracts the monster", () => {
+        const s = createSession(1, 4);
+        s.inv.fireworks = 1;
+        s.monster.active = true; s.monster.x = 9; s.monster.z = 4;
+        s.others = [{ id: "other", name: "Other", x: 9, y: 0, z: 4, yaw: 0, alive: true, hide: null, moving: false, sprint: false, crouch: false }];
+        const projectile = createFirework(s, s.me.id, -Math.PI / 2, 0);
+        expect(projectile).not.toBeNull();
+        if (!projectile) return;
+        s.projectiles.push(projectile);
+        for (let i = 0; i < 20 && s.projectiles.length; i++) stepFireworks(s, .05);
+        expect(s.inv.fireworks).toBe(0);
+        expect(s.monster.state).toBe("stun");
+        expect(s.monster.timer).toBe(FIREWORK_STUN_SECONDS);
+        expect(s.monster.distracted).toBe(true);
+        expect(s.events).toContainEqual({ type: "player-stunned", id: "other", shooter: s.me.id });
     });
     it("rests later-level objectives on desk tops without intersecting the surface", () => {
         const s = createSession(1);

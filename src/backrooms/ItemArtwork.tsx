@@ -5,11 +5,12 @@ import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.j
 import { SkeletonUtils } from "three-stdlib";
 import fists from "@/assets/models/supplied-fists.glb.asset.json";
 import key from "@/assets/models/vent-key.glb.asset.json";
+import { fireworkModelUrl, prepareFireworkModel } from "./FireworkModel";
 import { colorToken } from "./materials";
 import { isMesh, visibleBounds } from "./viewmodel-rig";
 import type { ItemKind } from "./inventory";
 
-const sources = { fists: fists.url, objective: key.url };
+const sources = { fists: fists.url, objective: key.url, firework: fireworkModelUrl };
 const pictures = new Map<ItemKind, Promise<string>>();
 let queue: Promise<unknown> = Promise.resolve();
 
@@ -18,6 +19,9 @@ async function renderItem(kind: ItemKind) {
   const object = new THREE.Group();
   if (kind === "rung") {
     object.add(new THREE.Mesh(new THREE.BoxGeometry(1, .12, .12), new THREE.MeshStandardMaterial({ color: colorToken("wood") })));
+  } else if (kind === "firework") {
+    const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(sources.firework);
+    object.add(prepareFireworkModel(gltf.scene, 1));
   } else {
     const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(sources[kind]);
     const clone = SkeletonUtils.clone(gltf.scene);
@@ -78,7 +82,7 @@ function picture(kind: ItemKind) {
 }
 // Draw every thumbnail during the briefing so a pickup never pauses play to render one.
 export function preloadItemArtwork() {
-  for (const kind of ["objective", "rung"] as const) void picture(kind).catch(() => undefined);
+  for (const kind of ["objective", "rung", "firework"] as const) void picture(kind).catch(() => undefined);
 }
 export function ItemArtwork({ kind }: { kind: ItemKind }) {
   const [src, setSrc] = useState<string>();

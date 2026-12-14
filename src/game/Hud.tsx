@@ -9,7 +9,7 @@ import { AccuracyBoard, PredictionInput } from "./Estimation";
 import { struggles, type RunStats } from "./stats";
 import { ACTIONS, binds, getArrowMove, keyName, resetBinds, setArrowMove, setBind, type Action } from "./keybinds";
 import homeHero from "@/assets/classic-end-portal.png.asset.json";
-import backroomsHero from "@/assets/backrooms-survival.png.asset.json";
+import backroomsHero from "@/assets/models/26e77176-2c2f-4266-9b20-68c020d813c7.avif?url";
 import { Link } from "@tanstack/react-router";
 import { loadHomeModeHidden, saveHomeModeHidden, togglesHomeMode } from "./home-mode";
 import { ClassicHand } from "./ClassicHand";
@@ -213,7 +213,7 @@ function HomeScreen() {
         <main className="relative min-h-0 flex-1 overflow-y-auto bg-hud">
           {tab === "play" && (
             <div className="relative h-full min-h-[260px] w-full overflow-hidden">
-              <img src={mode === "classic" ? homeHero.url : backroomsHero.url} fetchPriority="high" width={1792} height={1008} alt={mode === "classic" ? "Stone stronghold with a horizontal End portal, Eyes of Ender and a star-filled center" : "Yellow Backrooms corridors with a hazmat explorer, gloved fists, an abandoned desk and a brass key"} className="h-full w-full object-cover" />
+              <img src={mode === "classic" ? homeHero.url : backroomsHero} fetchPriority="high" width={1792} height={1008} alt={mode === "classic" ? "Stone stronghold with a horizontal End portal, Eyes of Ender and a star-filled center" : "Backrooms game preview"} className="h-full w-full object-cover" />
               <div className="absolute inset-0 bg-gradient-to-b from-hud/75 via-transparent to-hud/70" />
               <div className="absolute inset-x-0 top-6 flex flex-col items-center px-4 text-center sm:top-10">
                 <h1 className="font-pixel text-4xl tracking-wider text-foreground drop-shadow-[0_4px_0_var(--hud)] sm:text-6xl">{mode === "classic" ? "SPEEDRUN" : "BACKROOMS"}</h1>

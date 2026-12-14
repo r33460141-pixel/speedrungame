@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { ArrowLeft, Expand, Play, RotateCcw, Copy, Check, LogOut, Backpack } from "lucide-react";
 import { BackroomsCanvas, type Live } from "./Scene";
 import {
-  getLevel, applyClaim, applySnapshot, claim, createSession, interact, LEVELS, LEVEL_IDS, completionScreen,
+  getLevel, applyClaim, applySnapshot, claim, createFirework, createSession, interact, LEVELS, LEVEL_IDS, completionScreen,
   objectiveCount, phaseAt, rungCount, snapshot, stepSession,
   playerIsStunned, type GameEvent,
 } from "./rules";
@@ -20,6 +20,7 @@ import { BackroomsSettingsPanel } from "./Settings";
 import {
   backroomsKeyName, loadBackroomsSettings, saveBackroomsSettings, type BackroomsSettings,
 } from "./controls";
+import entity3Jumpscare from "@/assets/models/Screenshot 2026-12-13 at 11.43.22 PM.png?url";
 import { countdownSeconds, DEFAULT_TIME_LIMIT } from "./timer";
 import { loadBoard, saveEntry, parsePrediction, estimationDelta, type Entry } from "@/game/leaderboard";
 import { AccuracyBoard, PredictionInput } from "@/game/Estimation";
@@ -29,11 +30,11 @@ import { parseTime } from "@/game/time";
 const PHASE_NAMES = ["Sound tracking", "Scent tracking", "Heightened aggression", "Full pursuit", "Final hunt"];
 const inputClass = "min-w-0 border border-panel-edge bg-hud px-3 py-2 font-mono text-xl text-foreground outline-none placeholder:text-muted-foreground focus:border-primary";
 const formatDurationInput = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-const worldSignature = (s: ReturnType<typeof createSession>) => JSON.stringify([s.collected, s.opened, s.repaired, s.kills, s.complete, s.failed]);
+const worldSignature = (s: ReturnType<typeof createSession>) => JSON.stringify([s.collected, s.opened, s.repaired, s.kills, s.inv.fireworks, s.projectiles.map(p => p.id), s.explosions.map(e => e.id), s.complete, s.failed]);
 
 export function BackroomsGame() {
   const seed = useRef(Math.floor(Math.random() * 1000000));
-  const [initialLive] = useState<Live>(() => ({ session: createSession(0, seed.current), controls: { forward: 0, strafe: 0, yaw: 0, sprint: false, jump: false, crouch: false }, pitch: 0, paused: true, use: false, touchX: 0, touchY: 0, unarmed: true }));
+  const [initialLive] = useState<Live>(() => ({ session: createSession(0, seed.current), controls: { forward: 0, strafe: 0, yaw: 0, sprint: false, jump: false, crouch: false }, pitch: 0, paused: true, use: false, touchX: 0, touchY: 0, unarmed: true, heldItem: "fists", fireworkThrow: 0 }));
   const live = useRef(initialLive);
   const root = useRef<HTMLDivElement>(null), keys = useRef(new Set<string>());
   const roomRef = useRef<BackroomsRoom | null>(null), screenRef = useRef("brief"), playerNameRef = useRef("Explorer");
@@ -68,6 +69,7 @@ export function BackroomsGame() {
   const selectedRef = useRef(0);
   const selectSlot = (index: number) => {
     selectedRef.current = index; setSelected(index);
+    live.current.heldItem = slotsRef.current[index] ?? null;
     live.current.unarmed = true; live.current.aiming = false;
   };
   const updateSettings = useCallback((next: BackroomsSettings) => {
@@ -157,7 +159,7 @@ export function BackroomsGame() {
     if (current.dead) {
       setScare(true); gameSound("scare");
       if (scareTimer.current) clearTimeout(scareTimer.current);
-      scareTimer.current = setTimeout(() => setScare(false), 2200);
+      scareTimer.current = setTimeout(() => setScare(false), current.index === 0 ? 2000 : 2200);
     }
     if (current.complete && !current.host) roomRef.current?.sendClaim(claim(current));
     setInventoryOpen(false); inventoryRef.current = false;
@@ -169,6 +171,26 @@ export function BackroomsGame() {
   const handleEvent = (event: GameEvent, broadcast: boolean) => {
     const current = live.current.session, room = roomRef.current;
     if (broadcast) room?.sendEffect(event);
+    if (event.type === "firework-thrown") {
+      if (!current.projectiles.some(projectile => projectile.id === event.projectile.id)) {
+        current.projectiles.push({ ...event.projectile });
+        bump(n => n + 1);
+      }
+    }
+    if (event.type === "firework-exploded") {
+      current.projectiles = current.projectiles.filter(projectile => projectile.id !== event.id);
+      if (!current.explosions.some(effect => effect.id === event.id)) {
+        current.explosions.push({ id: event.id, x: event.x, y: event.y, z: event.z, age: 0 });
+        bump(n => n + 1);
+      }
+      gameSound("noise");
+    }
+    if (event.type === "player-stunned" && event.id === current.me.id) {
+      current.playerStunUntil = Math.max(current.playerStunUntil, Date.now() + 5000);
+      current.body.vx = current.body.vz = 0;
+      current.me.moving = current.me.sprint = false;
+      setPlayerStunned(true); setMessage("A firework stunned you");
+    }
     if (event.type === "noise") { gameSound("noise"); setMessage("Something scrapes beyond the walls"); }
     if (event.type === "scare") {
       if (current.dead) return;
@@ -187,6 +209,22 @@ export function BackroomsGame() {
     const current = live.current.session;
     if (live.current.paused || inventoryRef.current || screenRef.current !== "playing" || playerIsStunned(current)) return;
     const held = slotsRef.current[selectedRef.current];
+    if (held === "firework") {
+      if (current.inv.fireworks <= 0) return;
+      const request = { kind: "firework" as const, shooter: current.me.id, index: current.index, seed: current.seed, yaw: live.current.controls.yaw, pitch: live.current.pitch };
+      if (current.host) {
+        const projectile = createFirework(current, current.me.id, request.yaw, request.pitch);
+        if (!projectile) return;
+        live.current.fireworkThrow = (live.current.fireworkThrow ?? 0) + 1;
+        handleEvent({ type: "firework-thrown", projectile }, true);
+      } else {
+        current.inv.fireworks--;
+        live.current.fireworkThrow = (live.current.fireworkThrow ?? 0) + 1;
+        roomRef.current?.sendAction(request);
+      }
+      gameSound("search"); bump(n => n + 1);
+      return;
+    }
     if (held && held !== "fists") return;
     live.current.punch = (live.current.punch ?? 0) + 1;
     gameSound("search");
@@ -243,8 +281,14 @@ export function BackroomsGame() {
         const current = live.current.session;
         if (current.index !== index || current.seed !== levelSeed) resetSession(index, levelSeed, false, ["playing", "escaped", "paused", "dead"].includes(screenRef.current));
       },
-      // Ignore legacy combat messages in weapon-free sessions.
-      onAction: () => {},
+      onAction: (action) => {
+        if (action.kind !== "firework") return;
+        const current = live.current.session;
+        if (!current.host || action.index !== current.index || action.seed !== current.seed ||
+            (action.shooter !== current.me.id && !current.others.some(player => player.id === action.shooter && player.alive))) return;
+        const projectile = createFirework(current, action.shooter, action.yaw, action.pitch);
+        if (projectile) handleEvent({ type: "firework-thrown", projectile }, true);
+      },
       onPlayerShot: () => {},
       onEffect: (event) => handleEvent(event, false),
     });
@@ -313,6 +357,8 @@ export function BackroomsGame() {
       setSnapshotState(previous => Math.floor(previous.elapsed) === Math.floor(current.elapsed) && previous.phase === phaseAt(current.elapsed, current.timeLimit) && previous.timeLimit === current.timeLimit
         ? previous : { elapsed: current.elapsed, phase: phaseAt(current.elapsed, current.timeLimit), timeLimit: current.timeLimit });
       if (current.events.length) for (const event of current.events.splice(0)) handleEvent(event, current.host && isNetworked());
+      const signature = worldSignature(current);
+      if (signature !== lastWorld.current) { lastWorld.current = signature; bump(n => n + 1); }
       const room = roomRef.current;
       if (room && isNetworked() && netViewRef.current.status !== "connecting") {
         room.sendPlayer(current.me);
@@ -358,12 +404,22 @@ export function BackroomsGame() {
   };
   const leaveForHome = () => { roomRef.current?.leave(); };
 
+  useEffect(() => {
+    const image = new Image();
+    image.decoding = "async";
+    image.src = entity3Jumpscare;
+  }, []);
+
   return <div ref={root} className="backrooms fixed inset-0 overflow-hidden bg-hud text-foreground">
     <BackroomsCanvas live={live.current} revision={revision} onInteraction={use} onEnd={end} />
     {playerStunned && <div data-player-stunned="true" className="pointer-events-none absolute inset-0 z-40 bg-destructive/40">
       <p role="status" className="absolute inset-x-0 top-[38%] text-center font-mono text-2xl text-foreground">STUNNED · 5 SECONDS</p>
     </div>}
-    {scare && <div className="pointer-events-none absolute inset-0 z-40 bg-destructive/40" />}
+    {scare && s.index === 0
+      ? <div data-entity3-jumpscare="true" aria-hidden="true" className="pointer-events-none absolute inset-0 z-[60] bg-black">
+        <img src={entity3Jumpscare} alt="" className="h-full w-full object-cover" />
+      </div>
+      : scare && <div className="pointer-events-none absolute inset-0 z-40 bg-destructive/40" />}
     <div className="pointer-events-none absolute inset-0 select-none font-mono">
       <header className="absolute inset-x-0 top-3 z-10 px-4">
         <div className="mx-auto flex min-h-8 w-full max-w-2xl flex-wrap items-center justify-center gap-x-5 gap-y-1 border-t border-primary py-1 text-sm uppercase">
@@ -390,15 +446,10 @@ export function BackroomsGame() {
     {screen === "playing" && <InventoryHud session={s} slots={slots} selected={selected} onSelect={selectSlot} onSwap={moveSlot} onClose={toggleInventory} open={inventoryOpen} />}
     {screen !== "playing" && !(screen === "dead" && scare) && <div className="absolute inset-0 z-20 flex items-center justify-center overflow-y-auto bg-hud/75 p-4">
       <section className="my-auto w-full max-w-xl border-l-4 border-primary p-5 sm:p-7">
-        {screen !== "paused" && <>
+        {screen !== "paused" && screen !== "brief" && <>
           <p className="font-mono text-xs text-primary">SPEEDRUN / THE BACKROOMS</p>
-          <h1 className="mt-3 font-mono text-2xl">{screen === "brief" ? `Level ${level.id}` : screen === "dead" ? "You were found" : screen === "finished" ? "Reality restored" : "Level escaped"}</h1>
+          <h1 className="mt-3 font-mono text-2xl">{screen === "dead" ? "You were found" : screen === "finished" ? "Reality restored" : "Level escaped"}</h1>
           <h2 className="mt-1 font-mono text-2xl text-primary">{level.name}</h2>
-        </>}
-        {screen === "brief" && <>
-          <p className="mt-3 font-mono text-xl">{level.task}</p>
-          <p className="mt-3 font-mono text-lg text-muted-foreground">WASD / arrows · Mouse look · Shift sprint · Space jump · Q use · E inventory · C crouch · Click punch</p>
-          <p className="mt-2 font-mono text-lg text-muted-foreground">{s.index === 7 ? "The chase starts immediately." : "Five phases. The hunt grows more dangerous as time runs out."}{networked ? " Shared games never pause." : ""}</p>
         </>}
         {(screen === "brief" || screen === "paused") && <>
           <div className="mt-4 flex flex-wrap gap-2">
@@ -412,6 +463,7 @@ export function BackroomsGame() {
           {tutorialOpen && <div className="mt-3 border border-panel-edge p-3 font-mono">
             <div className="space-y-3 text-base text-muted-foreground">
               <p><strong className="text-foreground">Controls:</strong> Move with your configured keys (WASD by default; arrow keys also work), look with the mouse, and use Controls &amp; sensitivity to change your keybinds or mouse sensitivity. Press {backroomsKeyName(settings.binds.interact)} near an item or mechanism to use it; press {backroomsKeyName(settings.binds.inventory)} for inventory; Escape pauses.</p>
+              <p><strong className="text-foreground">Fireworks:</strong> Pick one up from a desk or drawer, select it in your hotbar, then press {backroomsKeyName(settings.binds.punch)} to throw it. The blast stuns nearby players and the horror character for five seconds and distracts the character.</p>
               <p><strong className="text-foreground">Your objective:</strong> {s.index === 0
                 ? `Find all 3 ladder rungs and use ${backroomsKeyName(settings.binds.interact)} at the ladder to repair it, then use it again to climb into the vent. Find the key there, return down the ladder, and unlock the door beyond the pitfalls.`
                 : s.index === 7

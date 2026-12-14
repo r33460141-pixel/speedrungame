@@ -35,13 +35,20 @@ const monsterSchema = z.object({
   tx: worldCoordinate, tz: worldCoordinate, memory: z.number().min(-100).max(1000),
   victim: z.string().max(24).nullable(), passed: z.array(z.string().max(24)).max(16),
   cycle: z.number().min(-1).max(100000),
+  distracted: z.boolean().default(false),
   clarkHits: z.number().int().min(0).max(5).default(0), crouched: z.boolean().default(false),
+});
+const fireworkProjectileSchema = z.object({
+  id: z.string().min(1).max(40), owner: z.string().min(1).max(24),
+  x: worldCoordinate, y: z.number().min(-10).max(20), z: worldCoordinate,
+  vx: z.number().min(-20).max(20), vy: z.number().min(-20).max(20), vz: z.number().min(-20).max(20),
+  age: z.number().min(0).max(5),
 });
 export const snapshotSchema = z.object({
   timeLimit: z.number().refine(validTimeLimitSeconds).default(DEFAULT_TIME_LIMIT),
   i: z.number().int().min(0).max(7), sd: z.number().int().nonnegative(), e: z.number().min(0).max(100000), m: monsterSchema,
   c: z.array(z.string().max(40)).max(40), o: z.array(z.string().max(40)).max(40), r: z.boolean(),
-  k: z.array(z.string().max(24)).max(16), done: z.boolean(), failed: z.boolean(),
+  k: z.array(z.string().max(24)).max(16), fw: z.number().int().min(0).max(64).default(0), done: z.boolean(), failed: z.boolean(),
 });
 const claimSchema = z.object({
   c: z.array(z.string().max(40)).max(40), o: z.array(z.string().max(40)).max(40),
@@ -51,6 +58,11 @@ const levelSchema = z.object({ index: z.number().int().min(0).max(7), seed: z.nu
 export const actionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("hit") }),
   z.object({ kind: z.literal("stun"), seconds: z.number().min(0).max(10) }),
+  z.object({
+    kind: z.literal("firework"), shooter: z.string().min(1).max(24),
+    index: z.number().int().min(0).max(7), seed: z.number().int().nonnegative(),
+    yaw: z.number().min(-1000).max(1000), pitch: z.number().min(-1.4).max(1.4),
+  }),
 ]);
 export const playerShotSchema = z.object({
   shooter: z.string().min(1).max(24), target: z.string().min(1).max(24),
@@ -58,8 +70,11 @@ export const playerShotSchema = z.object({
 });
 const effectSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("spawn") }), z.object({ type: z.literal("scare") }), z.object({ type: z.literal("noise") }),
- z.object({ type: z.literal("kill"), id: z.string().max(24) }),
+  z.object({ type: z.literal("kill"), id: z.string().max(24) }),
   z.object({ type: z.literal("found"), id: z.string().max(24) }), z.object({ type: z.literal("missed"), id: z.string().max(24) }),
+  z.object({ type: z.literal("firework-thrown"), projectile: fireworkProjectileSchema }),
+  z.object({ type: z.literal("firework-exploded"), id: z.string().min(1).max(40), x: worldCoordinate, y: z.number().min(-10).max(20), z: worldCoordinate }),
+  z.object({ type: z.literal("player-stunned"), id: z.string().min(1).max(24), shooter: z.string().min(1).max(24) }),
 ]);
 const presenceSchema = z.object({
   id: z.string().min(1).max(24), name: z.string().min(1).max(14), role: z.enum(["host", "guest"]),
@@ -174,7 +189,11 @@ export class BackroomsRoom {
       })
       .on("broadcast", { event: "action" }, ({ payload }) => {
         const parsed = actionSchema.safeParse(payload);
-        if (this.role === "host" && parsed.success) this.handlers.onAction(parsed.data);
+        if (this.role !== "host" || !parsed.success) return;
+        const action = parsed.data;
+        if (action.kind === "firework" &&
+            (!this.presence.has(action.shooter) || action.index !== this.index || action.seed !== this.seed)) return;
+        this.handlers.onAction(action);
       })
       .on("broadcast", { event: "player-shot" }, ({ payload }) => {
         const parsed = playerShotSchema.safeParse(payload);
