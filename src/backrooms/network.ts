@@ -72,12 +72,13 @@ export const playerShotSchema = z.object({
   shooter: z.string().min(1).max(24), target: z.string().min(1).max(24),
   index: z.number().int().min(0).max(7), seed: z.number().int().nonnegative(),
 });
-const effectSchema = z.discriminatedUnion("type", [
+export const effectSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("spawn") }), z.object({ type: z.literal("scare") }), z.object({ type: z.literal("noise") }),
   z.object({ type: z.literal("kill"), id: z.string().max(24) }),
   z.object({ type: z.literal("found"), id: z.string().max(24) }), z.object({ type: z.literal("missed"), id: z.string().max(24) }),
   z.object({ type: z.literal("firework-thrown"), projectile: fireworkProjectileSchema }),
   z.object({ type: z.literal("firework-exploded"), id: z.string().min(1).max(40), x: worldCoordinate, y: z.number().min(-10).max(20), z: worldCoordinate }),
+  z.object({ type: z.literal("entity-skin"), url: z.string().max(850_000).regex(/^data:image\/(?:webp|gif);base64,/i).nullable(), animated: z.boolean() }),
   z.object({ type: z.literal("pitwall-trap"), owner: z.string().min(1).max(24) }),
   z.object({ type: z.literal("player-stunned"), id: z.string().min(1).max(24), shooter: z.string().min(1).max(24) }),
 ]);
@@ -215,7 +216,8 @@ export class BackroomsRoom {
       })
       .on("broadcast", { event: "effect" }, ({ payload }) => {
         const parsed = effectSchema.safeParse(payload);
-        if (this.role === "guest" && parsed.success) this.handlers.onEffect(parsed.data as GameEvent);
+        if (parsed.success && (this.role === "guest" || parsed.data.type === "entity-skin"))
+          this.handlers.onEffect(parsed.data as GameEvent);
       })
       .on("presence", { event: "sync" }, () => this.syncPresence());
     return new Promise<boolean>((resolve) => {

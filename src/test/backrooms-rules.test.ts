@@ -1,7 +1,7 @@
 import { requireValue } from "@/lib/required-value";
 import { describe, expect, it } from "vitest";
 import { DESK_SURVIVAL, ENTITY_HUNT_SPEED, PEEK_SECONDS, PHASES, PHASE_SECONDS, PITWALL_TRAP_FALL_SECONDS, canLeave, createSession, interact, lightState, nextObjective, phaseAt, shoot, stepFireworks, stepSession, stepWorld, usesCaptainClark, type Player, } from "@/backrooms/rules";
-import { isPitwallHole, onMapFloor, MAP_EXIT, MAP_KEY_SPOTS, MAP_LADDER, VENT_END, VENT_FLOOR } from "@/backrooms/uploaded-map";
+import { inVent, inVentDrop, isPitwallHole, onMapFloor, overlapsPitwallHole, MAP_EXIT, MAP_KEY_SPOTS, MAP_LADDER, VENT_DROP, VENT_END, VENT_FLOOR, VENT_START } from "@/backrooms/uploaded-map";
 import { moveSpeed, SPEED } from "@/game/sim";
 const IDLE = { forward: 0, strafe: 0, yaw: 0, sprint: false, jump: false, crouch: false };
 const player = (id: string, x: number, z: number, over: Partial<Player> = {}): Player => ({ id, name: id, x, y: 0, z, yaw: 0, alive: true, hide: null, moving: false, sprint: false, crouch: false, ...over });
@@ -265,7 +265,7 @@ describe("Backrooms hiding, loot and hunt rules", () => {
         expect(nextObjective(s)).toBe("Climb down the ladder");
         expect(nextObjective(createSession(1))).toContain("Find fuse");
     });
-    it("climbs up with forward input, descends with backward input, and uses the same side", () => {
+    it("climbs up from one side and descends from the opposite side", () => {
         const s = createSession(0);
         s.repaired = true;
         s.host = false;
@@ -281,30 +281,61 @@ describe("Backrooms hiding, loot and hunt rules", () => {
         expect(s.climbed).toBe(true);
         expect(s.body.z).toBe(MAP_LADDER.z + .5);
 
-        expect(interact(s)).toBe("Move backward to descend the ladder");
+        stepSession(s, { ...IDLE, forward: -1 }, .05);
+        expect(s.climbing).toBeNull();
+        expect(s.body.y).toBe(VENT_FLOOR);
+        s.body.z = MAP_LADDER.z - .5;
+        expect(interact(s)).toBe("Move around to the opposite side, then move backward to descend");
         expect(s.body.y).toBe(VENT_FLOOR);
         for (let i = 0; i < 10; i++) stepSession(s, { ...IDLE, forward: -1 }, .05);
         expect(s.body.y).toBeGreaterThan(0);
         expect(s.body.y).toBeLessThan(VENT_FLOOR);
         for (let i = 0; i < 50 && s.body.y > 0; i++) stepSession(s, { ...IDLE, forward: -1 }, .05);
         expect(s.body.y).toBe(0);
-        expect(s.body.z).toBe(MAP_LADDER.z + .5);
+        expect(s.body.z).toBe(MAP_LADDER.z - .5);
     });
-    it("lets a player jump off the ladder when an entity is underneath", () => {
+    it("lets a player reverse climbing direction and jump off without an entity", () => {
         const s = createSession(0);
+        s.repaired = true;
         s.host = false;
-        s.body.x = MAP_LADDER.x; s.body.y = VENT_FLOOR / 2; s.body.z = MAP_LADDER.z + .5;
+        s.body.x = MAP_LADDER.x; s.body.z = MAP_LADDER.z + .5; s.body.y = 0;
+        s.me.x = s.body.x; s.me.z = s.body.z;
+        for (let i = 0; i < 10; i++) stepSession(s, { ...IDLE, forward: 1 }, .05);
+        const height = s.body.y;
+        stepSession(s, { ...IDLE, forward: -1 }, .05);
+        expect(s.climbing?.direction).toBe("down");
+        expect(s.body.y).toBeLessThan(height);
+        stepSession(s, { ...IDLE, forward: 1 }, .05);
+        expect(s.climbing?.direction).toBe("up");
+        expect(s.body.y).toBeGreaterThan(height - .1);
+
+        s.body.y = VENT_FLOOR / 2;
         s.body.grounded = false;
         s.climbing = { direction: "up", elapsed: .5, startX: s.body.x, startY: s.body.y, startZ: s.body.z };
-        Object.assign(s.monster, { active: true, x: MAP_LADDER.x, z: MAP_LADDER.z });
+        s.monster.active = false;
         stepSession(s, { ...IDLE, jump: true }, .05);
         expect(s.climbing).toBeNull();
         expect(s.body.vy).toBeGreaterThan(0);
         expect(s.body.y).toBeGreaterThan(VENT_FLOOR / 2);
     });
+    it("extends the vent to a real drop opening opposite the ladder", () => {
+        expect(VENT_START.z).toBeLessThan(MAP_LADDER.z);
+        expect(VENT_DROP.z).toBeLessThan(MAP_LADDER.z);
+        expect(VENT_DROP.z).toBeGreaterThan(VENT_START.z);
+        expect(inVent(MAP_LADDER.x, VENT_DROP.z)).toBe(true);
+        expect(inVentDrop(VENT_DROP.x, VENT_DROP.z)).toBe(true);
+        expect(inVentDrop(VENT_DROP.x + 1, VENT_DROP.z)).toBe(false);
+        expect(onMapFloor(VENT_DROP.x, VENT_DROP.z)).toBe(true);
+    });
     it("extends the vent and places the key close to its far end", () => {
         expect(VENT_END.z).toBeGreaterThan(MAP_LADDER.z + 8);
         expect(MAP_KEY_SPOTS[0]?.z).toBeGreaterThan(VENT_END.z - 3);
+    });
+    it("stuns the thrower when they are within their own firework blast", () => {
+        const s = createSession(1);
+        s.projectiles.push({ id: "self-stun", owner: s.me.id, x: s.me.x, y: .07, z: s.me.z, vx: 0, vy: 0, vz: 0, age: 0 });
+        stepFireworks(s, .05);
+        expect(s.events.some(event => event.type === "player-stunned" && event.id === s.me.id && event.shooter === s.me.id)).toBe(true);
     });
     it("awards the pitwall advancement only when the entity follows a firework into a hole", () => {
         const s = createSession(0);
@@ -316,6 +347,19 @@ describe("Backrooms hiding, loot and hunt rules", () => {
         }
         expect(hole).not.toBeNull();
         if (!hole) return;
+        let pitLip: { x: number; z: number } | null = null;
+        const directions = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+        for (let distance = .1; distance <= 1 && !pitLip; distance += .1) {
+            for (const [dx, dz] of directions) {
+                const candidate = { x: hole.x + dx * distance, z: hole.z + dz * distance };
+                if (!isPitwallHole(candidate.x, candidate.z) && overlapsPitwallHole(candidate.x, candidate.z, .4)) {
+                    pitLip = candidate;
+                    break;
+                }
+            }
+        }
+        expect(pitLip).not.toBeNull();
+        if (!pitLip) return;
         let start: { x: number; z: number } | null = null;
         for (let radius = 1.5; radius <= 5 && !start; radius += .25) {
             for (let angle = 0; angle < Math.PI * 2; angle += Math.PI / 4) {
@@ -328,9 +372,10 @@ describe("Backrooms hiding, loot and hunt rules", () => {
         if (!start) return;
         s.elapsed = 100;
         Object.assign(s.monster, { x: start.x, z: start.z, active: true, state: "hunt", tx: start.x, tz: start.z, memory: 0 });
-        s.projectiles.push({ id: "pitwall-firework", owner: s.me.id, x: hole.x, y: .07, z: hole.z, vx: 0, vy: 0, vz: 0, age: 0 });
-        stepFireworks(s, .05);
+        s.projectiles.push({ id: "pitwall-firework", owner: s.me.id, x: pitLip.x, y: .07, z: pitLip.z, vx: 0, vy: 0, vz: 0, age: 0 });
+        for (let i = 0; i < 20 && !s.pitwallTrapTarget; i++) stepFireworks(s, .05);
         expect(s.pitwallTrapTarget?.owner).toBe(s.me.id);
+        expect(s.events.some(event => event.type === "firework-exploded" && event.y < 0)).toBe(true);
         for (let i = 0; i < 200 && !s.pitwallTrapOwner; i++) {
             s.elapsed += .05;
             stepWorld(s, [s.me], .05);

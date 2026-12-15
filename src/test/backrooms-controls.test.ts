@@ -3,7 +3,7 @@ import { isTypingTarget } from "@/backrooms/input";
 import { defaultBackroomsSettings, loadBackroomsSettings, saveBackroomsSettings, setBackroomsBind } from "@/backrooms/controls";
 import { canLeave, completionScreen, createSession, interact, shouldShowEntity3Jumpscare, stepSession } from "@/backrooms/rules";
 import { DESK_TOP } from "@/backrooms/furniture";
-import { MAP_EXIT, MAP_LADDER, VENT_END, VENT_FLOOR } from "@/backrooms/uploaded-map";
+import { MAP_EXIT, MAP_LADDER, VENT_DROP, VENT_END, VENT_FLOOR } from "@/backrooms/uploaded-map";
 import { INVENTORY_KEY, INTERACT_KEY, hotbarIndex, cycleSlot, swapSlots } from "@/backrooms/inventory";
 import { collides } from "@/game/sim";
 
@@ -63,22 +63,38 @@ describe("Backrooms requested controls and escape", () => {
   });
   it("keeps the roof vent enclosed and lets the player descend without finishing", () => {
     const s = createSession();
+    s.host = false;
     s.collected = ["rung-0", "rung-1", "rung-2"];
     Object.assign(s.body, MAP_LADDER);
-    interact(s); interact(s); interact(s); interact(s);
+    interact(s); interact(s); interact(s);
+    for (let t = 0; t < 100 && !s.climbed; t++) {
+      stepSession(s, { forward: 1, strafe: 0, yaw: 0, sprint: false, jump: false, crouch: false }, .05);
+    }
     expect(s.body.y).toBe(VENT_FLOOR);
     expect(VENT_FLOOR).toBeGreaterThan(6.65);
     expect(collides(s.vox, MAP_LADDER.x, VENT_FLOOR, MAP_LADDER.z + 2)).toBe(false);
     expect(collides(s.vox, MAP_LADDER.x + 1, VENT_FLOOR, MAP_LADDER.z + 2)).toBe(true);
     expect(collides(s.vox, VENT_END.x, VENT_FLOOR, VENT_END.z + 1)).toBe(true);
+    expect(collides(s.vox, VENT_DROP.x, VENT_FLOOR - .5, VENT_DROP.z)).toBe(false);
     for (let t = 0; t < 200; t++) stepSession(s, { forward: 1, strafe: 0, yaw: Math.PI, sprint: false, jump: false, crouch: false }, .05);
     expect(s.complete).toBe(false);
     expect(s.body.z).toBeGreaterThan(VENT_END.z);
     expect(s.body.y).toBeCloseTo(VENT_FLOOR, 3);
-    Object.assign(s.body, { x: MAP_LADDER.x, z: MAP_LADDER.z + .5 });
-    interact(s);
+    Object.assign(s.body, { x: MAP_LADDER.x, z: MAP_LADDER.z - .5 });
+    for (let t = 0; t < 100 && s.body.y > 0; t++) {
+      stepSession(s, { forward: -1, strafe: 0, yaw: 0, sprint: false, jump: false, crouch: false }, .05);
+    }
     expect(s.body.y).toBe(0);
     expect(s.complete).toBe(false);
+  });
+  it("lets a player fall through the vent opening onto the map below", () => {
+    const s = createSession();
+    s.host = false;
+    Object.assign(s.body, { x: VENT_DROP.x, y: VENT_FLOOR, z: VENT_DROP.z, grounded: false, vy: 0 });
+    const idle = { forward: 0, strafe: 0, yaw: 0, sprint: false, jump: false, crouch: false };
+    for (let t = 0; t < 200 && s.body.y > .01; t++) stepSession(s, idle, .05);
+    expect(s.body.y).toBeCloseTo(0, 2);
+    expect(s.body.z).toBe(VENT_DROP.z);
   });
   it("locks the pitfall door until the vent key is collected", () => {
     const s = createSession();

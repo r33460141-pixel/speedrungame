@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, Expand, Play, RotateCcw, Copy, Check, LogOut } from "lucide-react";
-import { BackroomsCanvas, type EntitySkin, type Live } from "./Scene";
+import { ArrowLeft, Expand, Play, RotateCcw, Copy, Check, LogOut, MapPin } from "lucide-react";
+import { BackroomsCanvas, type Live } from "./Scene";
+import { applyRoomEntitySkin, clearRoomEntitySkin, getEntitySkinSnapshot, getLocalEntitySkinSnapshot, useEntitySkin } from "./entity-skin";
 import {
   getLevel, applyClaim, applySnapshot, claim, createFirework, createSession, interact, LEVELS, LEVEL_IDS, completionScreen,
   nearby, nearThing, nextObjective, snapshot, stepSession, shouldShowEntity3Jumpscare,
@@ -15,6 +16,7 @@ import {
 import { audioLevel, gameSound, unlockAudio } from "./sound";
 import { isTypingTarget } from "./input";
 import { InventoryHud } from "./Inventory";
+import { ItemArtwork } from "./ItemArtwork";
 import { INITIAL_HOTBAR, cycleSlot, hotbarIndex, itemCount, itemName, swapSlots } from "./inventory";
 import { BackroomsSettingsPanel } from "./Settings";
 import {
@@ -44,7 +46,6 @@ const formatDurationShort = (seconds: number) => {
   const value = Math.round(Math.abs(seconds));
   return value < 60 ? `${value}s` : `${Math.floor(value / 60)}m ${String(value % 60).padStart(2, "0")}s`;
 };
-const formatSignedDuration = (seconds: number) => `${seconds > 0 ? "+" : seconds < 0 ? "-" : ""}${formatDurationShort(seconds)}`;
 
 export function BackroomsGame() {
   const seed = useRef(Math.floor(Math.random() * 1000000));
@@ -73,11 +74,7 @@ export function BackroomsGame() {
   const [playerStunned, setPlayerStunned] = useState(false);
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [entitySkin, setEntitySkin] = useState<EntitySkin | null>(null);
-  const [entitySkinError, setEntitySkinError] = useState("");
-  const entitySkinInput = useRef<HTMLInputElement>(null);
-  const entitySkinUrl = useRef<string | null>(null), pendingSkinUrl = useRef<string | null>(null);
-  const skinUploadSequence = useRef(0);
+  const entitySkin = useEntitySkin();
   const [settings, setSettings] = useState(loadBackroomsSettings);
   const settingsRef = useRef(settings); settingsRef.current = settings;
   const [settingsSaveError, setSettingsSaveError] = useState(false);
@@ -171,6 +168,7 @@ export function BackroomsGame() {
     resetSession(index, nextSeed, host || !isNetworked(), automatic);
   };
   const leaveRoom = () => {
+    clearRoomEntitySkin();
     roomRef.current?.leave(); netViewRef.current = { ...OFFLINE_VIEW }; setNetView({ ...OFFLINE_VIEW });
     resetSession(live.current.session.index, Math.floor(Math.random() * 1000000), true);
   };
@@ -238,6 +236,10 @@ export function BackroomsGame() {
   const handleEvent = (event: GameEvent, broadcast: boolean) => {
     const current = live.current.session, room = roomRef.current;
     if (broadcast) room?.sendEffect(event);
+    if (event.type === "entity-skin") {
+      applyRoomEntitySkin(event.url, event.animated);
+      bump(n => n + 1);
+    }
     if (event.type === "firework-thrown") {
       if (!current.projectiles.some(projectile => projectile.id === event.projectile.id)) {
         current.projectiles.push({ ...event.projectile });
@@ -257,7 +259,7 @@ export function BackroomsGame() {
         ? `You earned ${PITWALL_TRAP_BONUS_POINTS} bonus points on the leaderboard`
         : "The horror character followed a firework into a pitfall");
     }
-    if (event.type === "player-stunned" && event.id === current.me.id && event.shooter !== current.me.id) {
+    if (event.type === "player-stunned" && event.id === current.me.id) {
       current.playerStunUntil = Math.max(current.playerStunUntil, Date.now() + 5000);
       current.body.vx = current.body.vz = 0;
       current.me.moving = current.me.sprint = false;
@@ -319,26 +321,43 @@ export function BackroomsGame() {
   };
   const hostRoom = async () => {
     const room = roomRef.current; if (!room) return;
+    clearRoomEntitySkin();
     const current = live.current.session, code = makeRoomCode();
     if (!await room.host(code, playerName, current.index, current.seed)) return;
     current.host = true; current.me.id = room.id; current.me.name = playerNameRef.current;
+    const skin = getEntitySkinSnapshot();
+    if (skin?.shareUrl) room.sendEffect({ type: "entity-skin", url: skin.shareUrl, animated: skin.animated });
     start();
   };
   const joinRoom = async () => {
     const room = roomRef.current, code = normalizeRoomCode(joinCode); if (!room || code.length !== ROOM_CODE_LENGTH) return;
-    setJoinCode(code); await room.join(code, playerName);
+    clearRoomEntitySkin();
+    setJoinCode(code);
+    if (!await room.join(code, playerName)) return;
+    const skin = getLocalEntitySkinSnapshot();
+    if (skin?.shareUrl) room.sendEffect({ type: "entity-skin", url: skin.shareUrl, animated: skin.animated });
   };
 
   useEffect(() => {
+    let lastRoster = "";
     const room = new BackroomsRoom({
       onView: (view) => { netViewRef.current = view; setNetView(view); },
-      onPlayers: (players) => { live.current.session.others = players; },
+      onPlayers: (players) => {
+        const current = live.current.session;
+        current.others = players;
+        const signature = players.map(player => player.id).sort().join(",");
+        if (current.host && players.length && signature !== lastRoster) {
+          lastRoster = signature;
+          const skin = getEntitySkinSnapshot();
+          if (skin?.shareUrl) roomRef.current?.sendEffect({ type: "entity-skin", url: skin.shareUrl, animated: skin.animated });
+        }
+      },
       onHost: ({ index, seed: hostSeed }) => {
         const current = live.current.session;
         if (current.index !== index || current.seed !== hostSeed || current.host) resetSession(index, hostSeed, false, current.index !== index && ["playing", "escaped", "paused", "dead", "timeout"].includes(screenRef.current));
         setMessage("Room found. Enter when you are ready");
       },
-      onHostGone: () => { live.current.paused = true; setScreen("brief"); screenRef.current = "brief"; },
+      onHostGone: () => { clearRoomEntitySkin(); live.current.paused = true; setScreen("brief"); screenRef.current = "brief"; },
       onSnapshot: (value) => {
         const current = live.current.session; if (current.host || !applySnapshot(current, value)) return;
         setSnapshotState({ elapsed: current.elapsed, timeLimit: current.timeLimit });
@@ -367,6 +386,7 @@ export function BackroomsGame() {
     });
     roomRef.current = room;
     return () => {
+      clearRoomEntitySkin();
       room.leave(); roomRef.current = null;
       if (scareTimer.current) clearTimeout(scareTimer.current);
     };
@@ -465,6 +485,8 @@ export function BackroomsGame() {
   }, []);
 
   const t = countdownSeconds(snapshotState.elapsed, snapshotState.timeLimit), minutes = String(Math.floor(t / 60)).padStart(2, "0"), seconds = String(t % 60).padStart(2, "0");
+  const hasVentKey = s.collected.some(id => id.startsWith("item-"));
+  const objectiveMarker = s.index !== 0 ? null : !s.repaired ? "rung" : hasVentKey ? "waypoint" : "key";
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const copyCode = async () => {
     let success = false;
@@ -476,48 +498,10 @@ export function BackroomsGame() {
     setCopied(success); setMessage(success ? "Room code copied" : `Room code: ${netView.code}`);
     if (success) { gameSound("ui"); setTimeout(() => setCopied(false), 2000); }
   };
-  const uploadEntitySkin = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.currentTarget.files?.[0];
-    event.currentTarget.value = "";
-    if (!file) return;
-    if (!file.type.startsWith("image/")) { setEntitySkinError("Choose an image or GIF file."); return; }
-    if (file.size > 10 * 1024 * 1024) { setEntitySkinError("Choose an image smaller than 10 MB."); return; }
-    if (pendingSkinUrl.current) URL.revokeObjectURL(pendingSkinUrl.current);
-    const url = URL.createObjectURL(file), sequence = ++skinUploadSequence.current;
-    pendingSkinUrl.current = url;
-    const image = new Image();
-    image.onload = () => {
-      if (sequence !== skinUploadSequence.current) { URL.revokeObjectURL(url); return; }
-      pendingSkinUrl.current = null;
-      if (entitySkinUrl.current) URL.revokeObjectURL(entitySkinUrl.current);
-      entitySkinUrl.current = url;
-      setEntitySkin({ url, animated: file.type === "image/gif" });
-      setEntitySkinError("");
-    };
-    image.onerror = () => {
-      if (pendingSkinUrl.current === url) pendingSkinUrl.current = null;
-      URL.revokeObjectURL(url);
-      if (sequence === skinUploadSequence.current) setEntitySkinError("That image could not be opened.");
-    };
-    image.src = url;
+  const leaveForHome = () => {
+    clearRoomEntitySkin();
+    roomRef.current?.leave();
   };
-  const clearEntitySkin = () => {
-    skinUploadSequence.current++;
-    if (pendingSkinUrl.current) URL.revokeObjectURL(pendingSkinUrl.current);
-    if (entitySkinUrl.current) URL.revokeObjectURL(entitySkinUrl.current);
-    pendingSkinUrl.current = entitySkinUrl.current = null;
-    setEntitySkin(null);
-    setEntitySkinError("");
-  };
-  const leaveForHome = () => { roomRef.current?.leave(); };
-
-  useEffect(() => {
-    return () => {
-      skinUploadSequence.current++;
-      if (pendingSkinUrl.current) URL.revokeObjectURL(pendingSkinUrl.current);
-      if (entitySkinUrl.current) URL.revokeObjectURL(entitySkinUrl.current);
-    };
-  }, []);
 
   useEffect(() => {
     const image = new Image();
@@ -538,9 +522,14 @@ export function BackroomsGame() {
     <div className="pointer-events-none absolute inset-0 select-none font-mono">
       <header className="absolute inset-x-0 top-3 z-10 px-4">
         <div className="br-ui-hud-panel mx-auto flex min-h-10 w-full max-w-3xl flex-wrap items-center justify-between gap-x-5 gap-y-1 px-3 py-2 text-sm uppercase">
-          <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            {objectiveMarker === "rung" && <ItemArtwork kind="rung" className="h-7 w-7 shrink-0 object-contain" />}
+            {objectiveMarker === "key" && <ItemArtwork kind="objective" className="h-7 w-7 shrink-0 object-contain" />}
+            {objectiveMarker === "waypoint" && <MapPin aria-hidden="true" data-objective-marker="pitfalls-exit" className="h-6 w-6 shrink-0 text-primary" />}
+            <div className="min-w-0 flex-1">
             <span className="mr-3 text-xs tracking-[0.2em] text-primary">Next objective</span>
             <span className="text-foreground">{nextObjective(s)}</span>
+            </div>
           </div>
           <span className="shrink-0 text-primary">{minutes}:{seconds}</span>
         </div>
@@ -589,7 +578,7 @@ export function BackroomsGame() {
               <p><strong className="text-foreground">Controls:</strong> Move with your configured keys (WASD by default; arrow keys also work), look with the mouse, and use Controls &amp; sensitivity to change your keybinds or mouse sensitivity. Press {backroomsKeyName(settings.binds.interact)} near an item or mechanism to use it; press {backroomsKeyName(settings.binds.inventory)} for inventory; Escape pauses.</p>
               <p><strong className="text-foreground">Fireworks:</strong> Pick one up from a desk or drawer, select it in your hotbar, then press {backroomsKeyName(settings.binds.punch)} to throw it. The blast stuns nearby players and the horror character for five seconds, distracts the character, and briefly lights the room when it is dark.</p>
               <p><strong className="text-foreground">Your objective:</strong> {s.index === 0
-                ? `Find the ladder rungs and use ${backroomsKeyName(settings.binds.interact)} at the ladder to place them one at a time. Once all 3 are in place, hold ${backroomsKeyName(settings.binds.forward)} to climb up and ${backroomsKeyName(settings.binds.back)} to descend from the same side. Find the key in the vent, then unlock the door beyond the pitfalls.`
+                ? `Find the ladder rungs and use ${backroomsKeyName(settings.binds.interact)} at the ladder to place them one at a time. Once all 3 are in place, hold ${backroomsKeyName(settings.binds.forward)} to climb up, then move to the opposite side and hold ${backroomsKeyName(settings.binds.back)} to climb down. Reverse direction mid-climb or jump off at any time. Find the key in the vent; its drop opening leads to the other side of the ladder, toward the pitfalls and exit.`
                 : s.index === 7
                   ? "Run straight for the exit. The hunt is already underway, so keep moving and avoid obstacles."
                   : `Find the ${level.required} ${level.item.toLowerCase()}s, then reach and open the exit.`}</p>
@@ -599,16 +588,6 @@ export function BackroomsGame() {
           </div>
           }
           {settingsOpen && <BackroomsSettingsPanel settings={settings} saveError={settingsSaveError} onChange={updateSettings} />}
-          {s.index === 0 && <section aria-label="Entity 3 appearance" className="br-ui-card mt-3 p-3 font-mono">
-            <h2 className="text-lg text-primary">Entity 3 appearance</h2>
-            <p className="mt-1 text-sm text-muted-foreground">Upload an image or GIF as its skin. This is only visible to you and resets when you refresh.</p>
-            <input ref={entitySkinInput} type="file" accept="image/*" aria-label="Choose an image or GIF for Entity 3" className="sr-only" onChange={uploadEntitySkin} />
-            <div className="mt-2 flex flex-wrap gap-2">
-              <Button type="button" variant="outline" onClick={() => entitySkinInput.current?.click()}>{entitySkin ? "Change image/GIF" : "Upload image/GIF"}</Button>
-              {entitySkin && <Button type="button" variant="outline" onClick={clearEntitySkin}>Restore default</Button>}
-            </div>
-            {entitySkinError && <p role="alert" className="mt-2 text-sm text-destructive">{entitySkinError}</p>}
-          </section>}
         </>}
         {screen === "dead" && <p className="mt-3 font-mono text-xl">{networked && !isHost ? "The host can restart the level. Watch the room or leave while you wait." : "Keep moving when the lights fail. Sprint between corridors and plan your escape route."}</p>}
         {screen === "timeout" && <p className="mt-3 font-mono text-xl">{networked && !isHost ? "The time limit expired. Wait for the host to restart or leave the room." : "The time limit expired before you escaped. Review your run and try a different route."}</p>}
@@ -624,8 +603,20 @@ export function BackroomsGame() {
         </div>}
 
         {reflection && (screen === "finished" || screen === "escaped" || screen === "timeout") && <div className="mt-5 border-y border-panel-edge py-4 font-mono">
-          <h2 className="text-xl text-primary">Round reflection</h2>
-          <h3 className="mt-2 text-lg">Time breakdown · actual play timeline</h3>
+          <h2 className="text-xl text-primary">Time estimation review</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Use the result as practice for planning school, work, chores, and other real tasks.</p>
+          {reflection.estimateSeconds !== null && <>
+            <h3 className="mt-3 text-lg">Estimate vs actual</h3>
+            <p className="mt-1 text-base">Estimate · {formatTime(reflection.estimateSeconds * 1000)} <span className="text-muted-foreground">/</span> Actual · {formatTime(reflection.totalSeconds * 1000)}</p>
+            {reflection.netErrorSeconds !== null && <>
+              <p className="mt-1 text-base text-primary">
+                {reflection.netErrorSeconds === 0 ? "Your estimate matched the actual time." : `You ${reflection.netErrorSeconds > 0 ? "underestimated" : "overestimated"} by ${formatDurationShort(reflection.netErrorSeconds)}.`}
+                {reflection.errorPercent !== null && ` The difference was ${reflection.errorPercent}% of the actual time.`}
+              </p>
+              <p className="mt-1 text-base">{reflection.guidance}</p>
+            </>}
+          </>}
+          <h3 className="mt-4 text-lg">Where your time went</h3>
           <p className="mt-1 text-sm text-muted-foreground">Activity is inferred from movement, revisited routes or hiding, and time stopped near an interactable.</p>
           <div className="mt-3 flex h-6 overflow-hidden border border-panel-edge" role="img" aria-label={`Actual time breakdown: ${reflection.categories.map(category => `${category.label} ${category.percent}%`).join(", ")}`}>
             {reflection.categories.map((category, index) => <div key={category.id} aria-hidden="true" className={REFLECTION_COLORS[index]} style={{ width: `${category.percent}%` }} />)}
@@ -634,20 +625,12 @@ export function BackroomsGame() {
             {reflection.categories.map((category, index) => <div key={category.id} className="flex flex-wrap items-center gap-x-2 text-base">
               <span aria-hidden="true" className={`h-3 w-3 ${REFLECTION_COLORS[index]}`} />
               <span className="min-w-0 flex-1">{category.label}</span>
-              <span>{formatTime(category.actualSeconds * 1000)} · {category.percent}% actual</span>
-              <span className="text-muted-foreground">Target {category.targetPercent}%</span>
+              <span>{formatTime(category.actualSeconds * 1000)} · {category.percent}% of run</span>
             </div>)}
           </div>
-          {reflection.netErrorSeconds !== null && <>
-            <p className="mt-3 text-sm text-muted-foreground">Category feedback compares your measured time with a 48% / 32% / 20% split of your total prediction.</p>
-            {reflection.categories.filter(category => category.errorSeconds !== null && Math.abs(category.errorSeconds) >= 1).map(category => {
-              const difference = category.errorSeconds ?? 0;
-              return <p key={category.id} className="mt-1 text-base">
-                You {difference > 0 ? "underestimated" : "overestimated"} {category.label.toLowerCase()} by {formatDurationShort(difference)}.
-              </p>;
-            })}
-            <p className="mt-1 text-base text-primary">Net estimation error: {formatSignedDuration(reflection.netErrorSeconds)}.</p>
-          </>}
+          {reflection.largestCategory && <p className="mt-3 text-base">Most recorded time went to <strong>{reflection.largestCategory}</strong>. {reflection.largestCategoryTip}</p>}
+          <h3 className="mt-4 text-lg">A planning habit to try</h3>
+          <p className="mt-1 text-base">Break a task into steps, estimate each step, add a small buffer for transitions, and check your progress about halfway through. If the plan is slipping, adjust early rather than waiting until the deadline.</p>
         </div>}
 
         {screen === "brief" && <div className="mt-5 border-y border-panel-edge py-4">

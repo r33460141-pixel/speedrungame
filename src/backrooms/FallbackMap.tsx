@@ -6,6 +6,7 @@ import { lightState, type Session } from "./rules";
 import type { Materials } from "./materials";
 import { lightsLit } from "@/game/render-performance";
 import { useRef } from "react";
+import { MAP_LADDER, VENT_DROP, VENT_DROP_HALF_DEPTH, VENT_DROP_HALF_WIDTH } from "./uploaded-map";
 
 export function FallbackMap({ session, mats }: { session: Session; mats: Materials }) {
   const faces = useMemo(() => {
@@ -16,6 +17,20 @@ export function FallbackMap({ session, mats }: { session: Session; mats: Materia
       geometry.computeVertexNormals(); geometry.computeBoundingSphere();
       const material = mats[name === "walls" ? "wall" : name].clone();
       material.side = THREE.DoubleSide;
+      if (name === "ceiling") {
+        material.onBeforeCompile = shader => {
+          shader.vertexShader = "varying vec3 brWorldPosition;\n" + shader.vertexShader;
+          shader.vertexShader = shader.vertexShader.replace("#include <project_vertex>", "brWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;\n#include <project_vertex>");
+          shader.fragmentShader = "varying vec3 brWorldPosition;\n" + shader.fragmentShader;
+          shader.fragmentShader = shader.fragmentShader.replace("#include <clipping_planes_fragment>", `#include <clipping_planes_fragment>
+            bool ladderHatch = abs(brWorldPosition.x - ${MAP_LADDER.x.toFixed(4)}) < 1.1 &&
+              brWorldPosition.z >= ${(MAP_LADDER.z - 1.5).toFixed(4)} && brWorldPosition.z <= ${(MAP_LADDER.z + 1.5).toFixed(4)};
+            bool ventDrop = abs(brWorldPosition.x - ${VENT_DROP.x.toFixed(4)}) < ${VENT_DROP_HALF_WIDTH.toFixed(4)} &&
+              abs(brWorldPosition.z - ${VENT_DROP.z.toFixed(4)}) < ${VENT_DROP_HALF_DEPTH.toFixed(4)};
+            if (ladderHatch || ventDrop) discard;`);
+        };
+        material.customProgramCacheKey = () => "backrooms-roof-openings";
+      }
       return { name, geometry, material, color: material.color.clone() };
     });
   }, [mats]);

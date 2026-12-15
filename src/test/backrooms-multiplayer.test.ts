@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { makeRoomCode, normalizeRoomCode, ROOM_CODE_LENGTH, playerSchema, snapshotSchema, actionSchema } from "@/backrooms/network";
+import { makeRoomCode, normalizeRoomCode, ROOM_CODE_LENGTH, playerSchema, snapshotSchema, actionSchema, effectSchema } from "@/backrooms/network";
 import { applyClaim, applySnapshot, createSession, snapshot, stepWorld, stunMonster } from "@/backrooms/rules";
 
 describe("Backrooms shared rooms", () => {
@@ -84,6 +84,14 @@ describe("Backrooms shared rooms", () => {
     expect(actionSchema.safeParse(action).success).toBe(true);
     expect(actionSchema.safeParse({ ...action, pitch: 2 }).success).toBe(false);
     expect(actionSchema.safeParse({ ...action, seed: -1 }).success).toBe(false);
+  });
+
+  it("accepts bounded image data for shared Entity 3 skins", () => {
+    const skin = { type: "entity-skin", url: "data:image/webp;base64,AA==", animated: false };
+    expect(effectSchema.safeParse(skin).success).toBe(true);
+    expect(effectSchema.safeParse({ ...skin, url: "https://example.com/image.png" }).success).toBe(false);
+    expect(effectSchema.safeParse({ ...skin, url: "data:image/svg+xml;base64,PHN2Zy8+" }).success).toBe(false);
+    expect(effectSchema.safeParse({ ...skin, url: `data:image/gif;base64,${"A".repeat(850_001)}` }).success).toBe(false);
   });
 
   it("replaces an old wander timer with the intended stun duration", () => {

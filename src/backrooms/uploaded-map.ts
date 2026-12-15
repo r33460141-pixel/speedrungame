@@ -5,7 +5,11 @@ export const mapPoint = (x: number, z: number) => ({ x: x * MAP_TRANSFORM.scale 
 export const MAP_START = { x: 48, z: 230 };
 export const MAP_LADDER = { x: 48, z: 80 };
 export const VENT_FLOOR = MAP_CEILING + .4;
+export const VENT_START = { x: MAP_LADDER.x, z: MAP_LADDER.z - 12 };
 export const VENT_END = { x: MAP_LADDER.x, z: MAP_LADDER.z + 16 };
+export const VENT_DROP = { x: MAP_LADDER.x, z: MAP_LADDER.z - 10 };
+export const VENT_DROP_HALF_WIDTH = .9;
+export const VENT_DROP_HALF_DEPTH = .9;
 export const MAP_KEY_SPOTS = [{ x: MAP_LADDER.x, z: VENT_END.z - 1.5 }] as const;
 // Supplied door and frame at the far side of the pitfall corridor.
 export const MAP_EXIT = { x: 48.1, z: 36.9 };
@@ -14,7 +18,11 @@ const PITWALL_BOUNDS = {
   minZ: MAP_EXIT.z + 2, maxZ: MAP_EXIT.z + 24,
 };
 export function inVent(x: number, z: number) {
-  return Math.abs(x - MAP_LADDER.x) < 1.1 && z >= MAP_LADDER.z && z <= VENT_END.z + 1;
+  return Math.abs(x - MAP_LADDER.x) < 1.1 && z >= VENT_START.z && z <= VENT_END.z + 1;
+}
+export function inVentDrop(x: number, z: number) {
+  return Math.abs(x - VENT_DROP.x) < VENT_DROP_HALF_WIDTH &&
+    Math.abs(z - VENT_DROP.z) < VENT_DROP_HALF_DEPTH;
 }
 
 const floorBins = new Map<string, [number, number, number, number, number, number][]>();
@@ -40,6 +48,14 @@ export function isPitwallHole(x: number, z: number) {
   return Number(onMapFloor(x - 1.25, z)) + Number(onMapFloor(x + 1.25, z)) +
     Number(onMapFloor(x, z - 1.25)) + Number(onMapFloor(x, z + 1.25)) >= 2;
 }
+const PITWALL_SAMPLE_DIRECTIONS = [[1, 0], [-1, 0], [0, 1], [0, -1], [.7071, .7071], [.7071, -.7071], [-.7071, .7071], [-.7071, -.7071]] as const;
+export function overlapsPitwallHole(x: number, z: number, radius: number) {
+  if (isPitwallHole(x, z)) return true;
+  for (const scale of [.5, 1]) for (const [dx, dz] of PITWALL_SAMPLE_DIRECTIONS) {
+    if (isPitwallHole(x + dx * radius * scale, z + dz * radius * scale)) return true;
+  }
+  return false;
+}
 
 // Spatial bins keep the supplied thin walls exact without changing Classic physics.
 const bins = new Map<string, [number, number, number, number, number, number][]>();
@@ -50,9 +66,9 @@ for (const box of MAP_WALLS) {
       list.push(box); bins.set(key, list);
     }
 }
-export function mapCollision(x: number, y: number, z: number) {
+export function mapCollision(x: number, y: number, z: number, throughVentDrop = false) {
   // Missing floor is a pit, not an invisible vertical barrier.
-  if ((onMapFloor(x, z) && y < -0.0001) || y + PLAYER_H > MAP_CEILING) return true;
+  if ((onMapFloor(x, z) && y < -0.0001) || (!throughVentDrop && y + PLAYER_H > MAP_CEILING)) return true;
   for (let bx = Math.floor((x - PLAYER_R) / 4); bx <= Math.floor((x + PLAYER_R) / 4); bx++)
     for (let bz = Math.floor((z - PLAYER_R) / 4); bz <= Math.floor((z + PLAYER_R) / 4); bz++)
       for (const [x0, y0, z0, x1, y1, z1] of bins.get(`${bx},${bz}`) ?? []) {
@@ -73,8 +89,12 @@ export function configureUploadedMap(v: Voxels) {
   cachedData = v.data.slice();
   }
   v.collisionAt = (x, y, z) => {
-    if (y > MAP_CEILING - .1) return !inVent(x, z) || Math.abs(x - MAP_LADDER.x) + PLAYER_R > 1.1 || z - PLAYER_R < MAP_LADDER.z || z + PLAYER_R > VENT_END.z + 1 || y < VENT_FLOOR - 1e-4 || y + PLAYER_H > VENT_FLOOR + 2.2;
-    if (mapCollision(x, y, z)) return true;
-    return false;
+    const throughVentDrop = inVentDrop(x, z);
+    if (y > MAP_CEILING - .1 && !throughVentDrop) {
+      return !inVent(x, z) || Math.abs(x - MAP_LADDER.x) + PLAYER_R > 1.1 ||
+        z - PLAYER_R < VENT_START.z || z + PLAYER_R > VENT_END.z + 1 ||
+        y < VENT_FLOOR - 1e-4 || y + PLAYER_H > VENT_FLOOR + 2.2;
+    }
+    return mapCollision(x, y, z, throughVentDrop);
   };
 }

@@ -16,7 +16,7 @@ import fistsAsset from "@/assets/models/supplied-fists.glb.asset.json";
 import { AnimatedCharacter } from "./AnimatedCharacter";
 import { HazmatAvatar, ImportedMap } from "./UploadedModels";
 import { Viewmodel } from "./Viewmodel";
-import { MAP_LADDER, VENT_END, VENT_FLOOR } from "./uploaded-map";
+import { MAP_LADDER, VENT_DROP, VENT_DROP_HALF_DEPTH, VENT_DROP_HALF_WIDTH, VENT_END, VENT_FLOOR, VENT_START } from "./uploaded-map";
 import { gameSound } from "./sound";
 import { ModelBoundary } from "./ModelBoundary";
 import { FallbackMap } from "./FallbackMap";
@@ -27,21 +27,13 @@ import { preloadItemArtwork } from "./ItemArtwork";
 import { lightsLit } from "@/game/render-performance";
 import { FireworkModel, fireworkModelUrl } from "./FireworkModel";
 import type { ItemKind } from "./inventory";
+import { drawEntitySkin, type EntitySkin } from "./entity-skin";
 
 function FallbackCharacter({ monster = false }: { monster?: boolean }) {
   return <mesh position={[0, monster ? 1.2 : .98, 0]}>
     <capsuleGeometry args={[.3, monster ? 1.8 : 1.35, 4, 8]} />
     <meshStandardMaterial color={colorToken(monster ? "entity" : "suit")} />
   </mesh>;
-}
-
-export interface EntitySkin { url: string; animated: boolean }
-function drawEntitySkin(context: CanvasRenderingContext2D, image: HTMLImageElement) {
-  const size = 512, scale = Math.max(size / image.naturalWidth, size / image.naturalHeight);
-  const width = image.naturalWidth * scale, height = image.naturalHeight * scale;
-  context.fillStyle = "#ffffff";
-  context.fillRect(0, 0, size, size);
-  context.drawImage(image, (size - width) / 2, (size - height) / 2, width, height);
 }
 
 function MonsterModel({ url, skin }: { url: string; skin: EntitySkin | null }) {
@@ -185,18 +177,32 @@ function Ladder({ repaired, rungsPlaced, mats }: { repaired: boolean; rungsPlace
 // Interactions re-render in place: remounting would rebuild every prop model and blank it for a frame.
 function Props({ s, mats }: { s: Session; mats: Materials }) {
   const level = getLevel(s.index);
-  const ventLength = VENT_END.z - MAP_LADDER.z + 1;
+  const ventLength = VENT_END.z - VENT_START.z + 1;
+  const ventCenterZ = (VENT_START.z + VENT_END.z + 1) / 2;
+  const dropStart = VENT_DROP.z - VENT_DROP_HALF_DEPTH;
+  const dropEnd = VENT_DROP.z + VENT_DROP_HALF_DEPTH;
+  const floorSegments = [
+    { start: VENT_START.z, end: dropStart },
+    { start: dropEnd, end: VENT_END.z + 1 },
+  ];
   const ventEndOffset = ventLength / 2 + .1;
   const ventLightCount = Math.ceil(ventLength / 2.5);
+  const ventLights = Array.from({ length: ventLightCount }, (_, i) =>
+    -ventLength / 2 + 1.5 + i * (ventLength - 3) / (ventLightCount - 1))
+    .filter(z => Math.abs(z - (VENT_DROP.z - ventCenterZ)) > VENT_DROP_HALF_DEPTH + .3);
   return <group>
     {s.index === 0 && <>
-      <group position={[MAP_LADDER.x, VENT_FLOOR, (MAP_LADDER.z + VENT_END.z + 1) / 2]}>
-        <Box at={[0, -.1, 0]} size={[2.6, .2, ventLength]} material={mats.metal} />
-        {[-1, 1].map((side) => <Box key={side} at={[side * 1.2, 1.1, 0]} size={[.2, 2.2, ventLength]} material={mats.metal} />)}
+      <group position={[MAP_LADDER.x, VENT_FLOOR, ventCenterZ]}>
+        {floorSegments.filter(({ start, end }) => end > start).map(({ start, end }, i) => {
+          const length = end - start;
+          return <Box key={`floor-${i}`} at={[0, -.1, (start + end) / 2 - ventCenterZ]} size={[2.6, .2, length]} material={mats.metal} />;
+        })}
+        {[-1, 1].map(side => <Box key={`drop-side-${side}`} at={[side * (VENT_DROP_HALF_WIDTH + (1.3 - VENT_DROP_HALF_WIDTH) / 2), -.1, VENT_DROP.z - ventCenterZ]} size={[1.3 - VENT_DROP_HALF_WIDTH, .2, VENT_DROP_HALF_DEPTH * 2]} material={mats.metal} />)}
+        {[-1, 1].map((side) => <Box key={`vent-wall-${side}`} at={[side * 1.2, 1.1, 0]} size={[.2, 2.2, ventLength]} material={mats.metal} />)}
         <Box at={[0, 2.28, 0]} size={[2.6, .15, ventLength]} material={mats.metal} />
         <Box at={[0, 1.1, ventEndOffset]} size={[2.6, 2.2, .2]} material={mats.metal} />
         <Box at={[0, 1.1, -ventEndOffset]} size={[2.6, 2.2, .2]} material={mats.metal} />
-        {Array.from({ length: ventLightCount }, (_, i) => <Box key={i} at={[0, 2.16, -ventLength / 2 + 1.5 + i * (ventLength - 3) / (ventLightCount - 1)]} size={[2, .03, .15]} material={mats.light} />)}
+        {ventLights.map((z, i) => <Box key={i} at={[0, 2.16, z]} size={[2, .03, .15]} material={mats.light} />)}
       </group>
     </>}
     {s.props.filter((p) => visibleProp(s, p)).map((p) => {
@@ -205,7 +211,7 @@ function Props({ s, mats }: { s: Session; mats: Materials }) {
       {p.kind === "objective" && (s.index === 0 ? <>
         <ModelBoundary assetUrl={keyAsset.url} fallback={<KeyShape mats={mats} />}><Suspense fallback={<KeyShape mats={mats} />}><UploadedProp kind="key" /></Suspense></ModelBoundary>
       </> : <><Box at={[0, 0, 0]} size={[.55, .65, .16]} material={mats.metal} /><Box at={[0, .06, .1]} size={[.3, .35, .06]} material={mats.key} /></>)}
-      {p.kind === "rung" && <Box at={[0, 0, 0]} size={[.75, .09, .09]} material={mats.rung} />}
+      {p.kind === "rung" && <Box at={[0, 0, 0]} size={[.75, .09, .09]} material={mats.ladder} />}
       {p.kind === "firework" && <group rotation-z={Math.PI / 2}>
         <ModelBoundary assetUrl={fireworkModelUrl} fallback={<FireworkShape rotation={0} />}>
           <Suspense fallback={<FireworkShape rotation={0} />}><FireworkModel size={p.id.startsWith("drawer-loot-") ? .34 : .65} /></Suspense>
@@ -366,7 +372,13 @@ function Scene({ live, revision, entitySkin, onInteraction, onEnd }: { live: Liv
       glReady.current?.setAttribute("data-death-ready", "1");
     }
     const p = nearby(s), thing = nearThing(s);
-    const text = p ? p.kind === "exit" ? s.index === 0 ? "Q · Open exit door" : "Q · Exit" : p.kind === "ladder" ? s.repaired ? s.body.y >= VENT_FLOOR - .1 ? "S · Descend ladder" : "W · Climb ladder" : rungCount(s) > s.rungsPlaced ? `Q · Place rung (${s.rungsPlaced}/3)` : `Q · Find rungs (${s.rungsPlaced}/3)` : `Q · ${p.kind === "rung" ? "Ladder rung" : p.kind === "firework" ? "Firework" : level.item}` : thing ? s.opened.includes(`drawer-${thing.i}`) ? "Open drawer" : "Q · Open drawer" : "";
+    const oppositeSide = Math.abs(s.body.z - (MAP_LADDER.z - .5)) < 1;
+    const ladderPrompt = s.climbing
+      ? s.climbing.direction === "up" ? "W · Climbing (S reverses)" : "S · Climbing (W reverses)"
+      : s.body.y >= VENT_FLOOR - .1
+        ? oppositeSide ? "S · Descend from opposite side" : "Move around ladder to descend from the other side"
+        : "W · Climb ladder";
+    const text = p ? p.kind === "exit" ? s.index === 0 ? "Q · Open exit door" : "Q · Exit" : p.kind === "ladder" ? s.repaired ? ladderPrompt : rungCount(s) > s.rungsPlaced ? `Q · Place rung (${s.rungsPlaced}/3)` : `Q · Find rungs (${s.rungsPlaced}/3)` : `Q · ${p.kind === "rung" ? "Ladder rung" : p.kind === "firework" ? "Firework" : level.item}` : thing ? s.opened.includes(`drawer-${thing.i}`) ? "Open drawer" : "Q · Open drawer" : "";
     if (text !== prompt.current) { prompt.current = text; const el = document.getElementById("backrooms-prompt"); if (el) el.textContent = text; }
   });
   const clark = usesCaptainClark(s);

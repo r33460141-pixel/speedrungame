@@ -2,6 +2,7 @@ import * as THREE from "three";
 
 // All scene colors come from the global semantic palette, just like the HUD.
 const colors = new Map<string, THREE.Color>();
+export const LADDER_COLOR = "#a98252";
 export function colorToken(name: string) {
   const cached = colors.get(name);
   if (cached) return cached.clone();
@@ -13,6 +14,21 @@ export function colorToken(name: string) {
   const color = new THREE.Color().setRGB((data[0] ?? 0) / 255, (data[1] ?? 0) / 255, (data[2] ?? 0) / 255, THREE.SRGBColorSpace);
   colors.set(name, color);
   return color.clone();
+}
+export function shineKeyMaterial(source: THREE.Material) {
+  const material = source.clone();
+  if (material instanceof THREE.MeshStandardMaterial) {
+    material.metalness = .95;
+    material.roughness = .06;
+    material.emissive.copy(colorToken("key"));
+    material.emissiveIntensity = .55;
+    material.envMapIntensity = 1.5;
+    if (material instanceof THREE.MeshPhysicalMaterial) {
+      material.clearcoat = .8;
+      material.clearcoatRoughness = .06;
+    }
+  }
+  return material;
 }
 export function surfaceTexture(name: string, pattern: "stripe" | "tile" | "noise") {
   const canvas = document.createElement("canvas"); canvas.width = canvas.height = 128;
@@ -40,11 +56,10 @@ export function makeMaterials(theme: string) {
     ceiling: new THREE.MeshStandardMaterial({ map: surfaceTexture("ceiling", "tile"), roughness: .9 }),
     metal: new THREE.MeshStandardMaterial({ color: colorToken("metal"), roughness: .6 }),
     wood: new THREE.MeshStandardMaterial({ map: surfaceTexture("wood", "noise"), roughness: .8 }),
-    ladder: new THREE.MeshStandardMaterial({ color: "#a98252", emissive: "#49371f", emissiveIntensity: .2, roughness: .75 }),
-    rung: new THREE.MeshStandardMaterial({ color: "#f4e3b4", roughness: .75 }),
+    ladder: new THREE.MeshStandardMaterial({ color: LADDER_COLOR, emissive: "#49371f", emissiveIntensity: .2, roughness: .75 }),
     entity: new THREE.MeshStandardMaterial({ color: colorToken("entity"), roughness: .9 }),
     light: new THREE.MeshBasicMaterial({ color: colorToken("light") }),
-    key: new THREE.MeshStandardMaterial({ color: colorToken("key"), metalness: .9, roughness: .16, emissive: colorToken("key"), emissiveIntensity: .4 }),
+    key: new THREE.MeshPhysicalMaterial({ color: colorToken("key"), metalness: .95, roughness: .06, emissive: colorToken("key"), emissiveIntensity: .55, clearcoat: .8, clearcoatRoughness: .06 }),
     exit: new THREE.MeshBasicMaterial({ color: colorToken("exit") }),
     water: new THREE.MeshStandardMaterial({ color: colorToken("water"), transparent: true, opacity: .65, roughness: .2 }),
     suit: new THREE.MeshStandardMaterial({ color: colorToken("suit"), roughness: .75 }),

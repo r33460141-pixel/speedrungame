@@ -6,6 +6,7 @@ import lockerAsset from "@/assets/models/locker-upload.glb.asset.json";
 import keyAsset from "@/assets/models/vent-key.glb.asset.json";
 import { TABLE_PARTS, drawerParts, DRAWER_X, DRAWER_Y } from "./furniture";
 import { KEY_LENGTH, LOCKER_SLIT_HEIGHTS, LOCKER_SLIT_HALF_WIDTH, LOCKER_SLIT_HALF_HEIGHT, LOCKER_FRONT_DEPTH } from "./prop-details";
+import { shineKeyMaterial } from "./materials";
 
 export { deskAsset, lockerAsset, keyAsset };
 
@@ -52,6 +53,12 @@ export function UploadedProp({ kind }: { kind: "locker" | "key" }) {
     clone.traverse(object => {
       if (!(object instanceof THREE.Mesh)) return;
       object.castShadow = true; object.receiveShadow = true;
+      if (kind === "key") {
+        object.material = Array.isArray(object.material)
+          ? object.material.map(shineKeyMaterial)
+          : shineKeyMaterial(object.material);
+        return;
+      }
       if (kind !== "locker") return;
       // Cut real viewing apertures in the supplied door, not dark painted stripes.
       // Coordinates are baked only into a cloned attribute; cached artwork stays intact.

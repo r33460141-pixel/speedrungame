@@ -13,6 +13,7 @@ import backroomsHero from "@/assets/models/26e77176-2c2f-4266-9b20-68c020d813c7.
 import { Link } from "@tanstack/react-router";
 import { loadHomeModeHidden, saveHomeModeHidden, togglesHomeMode } from "./home-mode";
 import { ClassicHand } from "./ClassicHand";
+import { EntitySkinUpload } from "@/backrooms/EntitySkinUpload";
 
 function EyeIcon() {
   return (
@@ -174,6 +175,7 @@ function HomeScreen() {
               <Button variant="ghost" type="button" onClick={() => openModal({ kind: "menu" })} className="px-2 py-1 font-pixel text-xs text-muted-foreground hover:bg-panel/60 hover:text-foreground">Controls</Button>
             </div>
           </div>
+          {mode === "backrooms" && <div className="flex justify-end pb-2"><EntitySkinUpload /></div>}
           <div className="mt-1.5 flex gap-1 sm:gap-5">
             {(["play", "tutorial", "leaderboard"] as const).map((t) => (
               <Button variant="ghost" key={t} type="button" onClick={() => setTab(t)} className={`min-w-0 px-2 border-b-2 pb-2 font-pixel text-xs sm:text-sm transition-colors ${tab === t ? "border-play-btn text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>

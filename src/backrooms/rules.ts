@@ -2,7 +2,7 @@ import { rng, SIZE, WALL_H } from "@/game/maze";
 import { Voxels, stepBody, PLAYER_H, PLAYER_R, SPEED, SPRINT, type Body } from "@/game/sim";
 import { DESK_TOP, DRAWER_X, TABLE_PARTS, drawerParts, overlapsFurniture, voxelCollision } from "./furniture";
 import { MAP_TRANSFORM } from "./map-data";
-import { configureUploadedMap, isPitwallHole, MAP_START, MAP_KEY_SPOTS, MAP_LADDER, MAP_EXIT, VENT_FLOOR } from "./uploaded-map";
+import { configureUploadedMap, overlapsPitwallHole, MAP_START, MAP_KEY_SPOTS, MAP_LADDER, MAP_EXIT, VENT_FLOOR } from "./uploaded-map";
 import { DEFAULT_TIME_LIMIT, validTimeLimitSeconds } from "./timer";
 
 export const LEVEL_IDS = ["0", "1", "2", "3", "4.2", "37", "94", "!"] as const;
@@ -58,6 +58,7 @@ export type GameEvent =
   | { type: "scare" } | { type: "noise" }
   | { type: "firework-thrown"; projectile: FireworkProjectile }
   | { type: "firework-exploded"; id: string; x: number; y: number; z: number }
+  | { type: "entity-skin"; url: string | null; animated: boolean }
   | { type: "pitwall-trap"; owner: string }
   | { type: "player-stunned"; id: string; shooter: string };
 export interface Session {
@@ -250,7 +251,9 @@ export function interact(s: Session): string {
       s.repaired = s.rungsPlaced === 3;
       return s.repaired ? "Ladder repaired. Move forward to climb" : `Ladder rung placed · ${s.rungsPlaced}/3`;
     }
-    return s.body.y >= VENT_FLOOR - .1 ? "Move backward to descend the ladder" : "Move forward to climb the ladder";
+    return s.body.y >= VENT_FLOOR - .1
+      ? "Move around to the opposite side, then move backward to descend"
+      : "Move forward to climb the ladder";
   }
   if (!canLeave(s)) return s.index === 0 ? "Door locked. Find the key in the vent first" : getLevel(s.index).task;
   s.complete = true;
@@ -303,8 +306,8 @@ function explodeFirework(s: Session, p: FireworkProjectile) {
   const m = s.monster, monsterDistance = Math.hypot(m.x - p.x, m.z - p.z);
   m.tx = p.x; m.tz = p.z; m.memory = 0; m.distracted = true;
   if (m.state !== "stun") { m.state = "hunt"; m.timer = 0; }
-  s.pitwallTrapTarget = s.index === 0 && m.active && !isPitwallHole(m.x, m.z) && isPitwallHole(p.x, p.z)
-    ? { x: p.x, z: p.z, owner: p.owner, expiresAt: s.elapsed + 8 }
+  s.pitwallTrapTarget = s.index === 0 && m.active && overlapsPitwallHole(p.x, p.z, .4)
+    ? { x: p.x, z: p.z, owner: p.owner, expiresAt: s.elapsed + 12 }
     : null;
   if (m.active) {
     if (monsterDistance <= FIREWORK_BLAST_RADIUS) stunMonster(s, FIREWORK_STUN_SECONDS, p.owner);
@@ -312,7 +315,7 @@ function explodeFirework(s: Session, p: FireworkProjectile) {
   }
   s.events.push({ type: "firework-exploded", id: p.id, x: p.x, y: p.y, z: p.z });
   for (const player of [s.me, ...s.others]) {
-    if (player.id === p.owner || !player.alive || Math.abs(player.y - p.y) > 2.2 ||
+    if (!player.alive || Math.abs(player.y - p.y) > 2.2 ||
         Math.hypot(player.x - p.x, player.z - p.z) > FIREWORK_BLAST_RADIUS) continue;
     s.events.push({ type: "player-stunned", id: player.id, shooter: p.owner });
   }
@@ -324,6 +327,7 @@ export function stepFireworks(s: Session, dt: number, authoritative = s.host) {
   for (const projectile of [...s.projectiles]) {
     const steps = Math.max(1, Math.ceil(h / .01)), slice = h / steps;
     let impact = false;
+    let fallingIntoPit = s.index === 0 && projectile.y < 0;
     for (let i = 0; i < steps; i++) {
       projectile.age += slice;
       projectile.x += projectile.vx * slice;
@@ -331,8 +335,14 @@ export function stepFireworks(s: Session, dt: number, authoritative = s.host) {
       projectile.z += projectile.vz * slice;
       projectile.vy -= 9.8 * slice;
       if (!authoritative) continue;
-      const blocked = projectile.y <= .08 ||
-        s.vox.get(Math.floor(projectile.x), Math.floor(projectile.y), Math.floor(projectile.z));
+      if (!fallingIntoPit && projectile.y <= .08 && s.index === 0 &&
+          overlapsPitwallHole(projectile.x, projectile.z, .4)) {
+        fallingIntoPit = true;
+        projectile.vx = projectile.vz = 0;
+      }
+      const blocked = fallingIntoPit
+        ? projectile.y <= -.55
+        : projectile.y <= .08 || s.vox.get(Math.floor(projectile.x), Math.floor(projectile.y), Math.floor(projectile.z));
       const hitsMonster = s.monster.active && projectile.y < 2.6 &&
         Math.hypot(projectile.x - s.monster.x, projectile.z - s.monster.z) < .85;
       const hitsPlayer = [s.me, ...s.others].some(player =>
@@ -535,7 +545,7 @@ export function stepWorld(s: Session, players: Player[], h: number) {
   const trapTarget = s.pitwallTrapTarget;
   if (trapTarget) {
     if (s.elapsed > trapTarget.expiresAt) s.pitwallTrapTarget = null;
-    else if (followingPitwallFirework && Math.hypot(m.x - trapTarget.x, m.z - trapTarget.z) <= 1.2 && isPitwallHole(m.x, m.z)) {
+    else if (followingPitwallFirework && Math.hypot(m.x - trapTarget.x, m.z - trapTarget.z) <= 1.8 && overlapsPitwallHole(m.x, m.z, .8)) {
       s.pitwallTrapOwner = trapTarget.owner;
       s.pitwallTrapTarget = null;
       s.pitwallFallStarted = s.elapsed;
@@ -561,19 +571,30 @@ export function movement(c: Controls) {
   return { x: -Math.sin(c.yaw) * c.forward + Math.cos(c.yaw) * c.strafe, z: -Math.cos(c.yaw) * c.forward - Math.sin(c.yaw) * c.strafe };
 }
 function stepSelf(s: Session, c: Controls, h: number) {
-  const ladderDistance = Math.hypot(s.body.x - MAP_LADDER.x, s.body.z - (MAP_LADDER.z + .5));
-  if (!s.climbing && s.index === 0 && s.repaired && s.body.grounded && ladderDistance < 1.5) {
-    const direction = s.body.y >= VENT_FLOOR - .1
+  const atVentHeight = s.body.y >= VENT_FLOOR - .1;
+  const ladderSideZ = MAP_LADDER.z + (atVentHeight ? -.5 : .5);
+  const ladderDistance = Math.hypot(s.body.x - MAP_LADDER.x, s.body.z - ladderSideZ);
+  if (!s.climbing && s.index === 0 && s.repaired && s.body.grounded && ladderDistance < .9) {
+    const direction = atVentHeight
       ? c.forward < -.1 ? "down" : null
       : c.forward > .1 ? "up" : null;
     if (direction) s.climbing = { direction, elapsed: 0, startX: s.body.x, startY: s.body.y, startZ: s.body.z };
   }
   if (s.climbing) {
     const climb = s.climbing;
-    const climbingInput = climb.direction === "up" ? c.forward > .1 : c.forward < -.1;
+    const inputDirection = c.forward > .1 ? "up" : c.forward < -.1 ? "down" : null;
+    if (!playerIsStunned(s) && inputDirection && inputDirection !== climb.direction) {
+      climb.direction = inputDirection;
+      climb.elapsed = 0;
+      climb.startX = s.body.x;
+      climb.startY = s.body.y;
+      climb.startZ = s.body.z;
+    }
+    const climbingInput = !playerIsStunned(s) && inputDirection === climb.direction;
     const monsterBelow = s.monster.active && Math.hypot(s.monster.x - MAP_LADDER.x, s.monster.z - MAP_LADDER.z) < 1.5;
-    if (c.jump && monsterBelow && !playerIsStunned(s)) {
-      const awayX = s.body.x - s.monster.x, awayZ = s.body.z - s.monster.z;
+    if (c.jump && !playerIsStunned(s)) {
+      const awayX = monsterBelow ? s.body.x - s.monster.x : 0;
+      const awayZ = monsterBelow ? s.body.z - s.monster.z : 0;
       const awayLength = Math.hypot(awayX, awayZ);
       s.body.vx = awayLength > .1 ? awayX / awayLength * 3 : -Math.sin(c.yaw) * 3;
       s.body.vz = awayLength > .1 ? awayZ / awayLength * 3 : -Math.cos(c.yaw) * 3;
@@ -583,10 +604,11 @@ function stepSelf(s: Session, c: Controls, h: number) {
       s.hide = null;
       c = { ...c, forward: 0, strafe: 0, jump: false, sprint: false, crouch: false };
     } else {
-      if (!playerIsStunned(s) && climbingInput) climb.elapsed = Math.min(LADDER_CLIMB_SECONDS, climb.elapsed + h);
-      const progress = climb.elapsed / LADDER_CLIMB_SECONDS;
       const endY = climb.direction === "up" ? VENT_FLOOR : 0;
-      const endZ = MAP_LADDER.z + .5;
+      const climbDuration = LADDER_CLIMB_SECONDS * Math.abs(endY - climb.startY) / VENT_FLOOR;
+      if (climbingInput) climb.elapsed = Math.min(climbDuration, climb.elapsed + h);
+      const progress = climbDuration > 0 ? climb.elapsed / climbDuration : 1;
+      const endZ = MAP_LADDER.z + (climb.direction === "up" ? .5 : -.5);
       s.body.x = climb.startX + (MAP_LADDER.x - climb.startX) * progress;
       s.body.y = climb.startY + (endY - climb.startY) * progress;
       s.body.z = climb.startZ + (endZ - climb.startZ) * progress;

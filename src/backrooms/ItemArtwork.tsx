@@ -6,7 +6,7 @@ import { SkeletonUtils } from "three-stdlib";
 import fists from "@/assets/models/supplied-fists.glb.asset.json";
 import key from "@/assets/models/vent-key.glb.asset.json";
 import { fireworkModelUrl, prepareFireworkModel } from "./FireworkModel";
-import { colorToken } from "./materials";
+import { colorToken, LADDER_COLOR, shineKeyMaterial } from "./materials";
 import { isMesh, visibleBounds } from "./viewmodel-rig";
 import type { ItemKind } from "./inventory";
 
@@ -18,7 +18,7 @@ let queue: Promise<unknown> = Promise.resolve();
 async function renderItem(kind: ItemKind) {
   const object = new THREE.Group();
   if (kind === "rung") {
-    object.add(new THREE.Mesh(new THREE.BoxGeometry(1, .12, .12), new THREE.MeshStandardMaterial({ color: colorToken("wood") })));
+    object.add(new THREE.Mesh(new THREE.BoxGeometry(1, .12, .12), new THREE.MeshStandardMaterial({ color: LADDER_COLOR, emissive: "#49371f", emissiveIntensity: .2, roughness: .75 })));
   } else if (kind === "firework") {
     const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(sources.firework);
     object.add(prepareFireworkModel(gltf.scene, 1));
@@ -34,6 +34,10 @@ async function renderItem(kind: ItemKind) {
         // A material list draws nothing on geometry without groups, so keep a single material single.
         const swapped = materials.map(material => material.name === "Uniform" ? new THREE.MeshStandardMaterial({ color: colorToken("suit") }) : material);
         node.material = Array.isArray(node.material) ? swapped : (swapped[0] ?? node.material);
+      } else if (kind === "objective") {
+        node.material = Array.isArray(node.material)
+          ? node.material.map(shineKeyMaterial)
+          : shineKeyMaterial(node.material);
       }
     });
     const clip = gltf.animations.find(animation => /idle/i.test(animation.name));
@@ -84,12 +88,12 @@ function picture(kind: ItemKind) {
 export function preloadItemArtwork() {
   for (const kind of ["objective", "rung", "firework"] as const) void picture(kind).catch(() => undefined);
 }
-export function ItemArtwork({ kind }: { kind: ItemKind }) {
+export function ItemArtwork({ kind, className }: { kind: ItemKind; className?: string }) {
   const [src, setSrc] = useState<string>();
   useEffect(() => {
     let active = true; setSrc(undefined);
     void picture(kind).then(url => { if (active) setSrc(url); }).catch(() => undefined);
     return () => { active = false; };
   }, [kind]);
-  return src ? <img className="br-item-artwork" src={src} alt="" draggable={false} data-item-artwork={kind} /> : null;
+  return src ? <img className={`br-item-artwork ${className ?? ""}`} src={src} alt="" draggable={false} data-item-artwork={kind} /> : null;
 }

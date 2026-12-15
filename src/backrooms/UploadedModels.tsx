@@ -6,7 +6,7 @@ import mapAsset from "@/assets/models/supplied-lobby.glb.asset.json";
 import { AnimatedCharacter } from "./AnimatedCharacter";
 import { MAP_TRANSFORM } from "./map-data";
 import { lightState, type Player, type Session } from "./rules";
-import { MAP_LADDER } from "./uploaded-map";
+import { MAP_LADDER, VENT_DROP, VENT_DROP_HALF_DEPTH, VENT_DROP_HALF_WIDTH } from "./uploaded-map";
 import { lightsLit } from "@/game/render-performance";
 
 export function ImportedMap({ session }: { session: Session }) {
@@ -23,7 +23,12 @@ export function ImportedMap({ session }: { session: Session }) {
             shader.vertexShader = "varying vec3 brWorldPosition;\n" + shader.vertexShader;
             shader.vertexShader = shader.vertexShader.replace("#include <project_vertex>", "brWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;\n#include <project_vertex>");
             shader.fragmentShader = "varying vec3 brWorldPosition;\n" + shader.fragmentShader;
-            shader.fragmentShader = shader.fragmentShader.replace("#include <clipping_planes_fragment>", `#include <clipping_planes_fragment>\nif (abs(brWorldPosition.x - ${MAP_LADDER.x.toFixed(4)}) < 1.1 && brWorldPosition.z >= ${MAP_LADDER.z.toFixed(4)} && brWorldPosition.z <= ${(MAP_LADDER.z + 1.5).toFixed(4)} && brWorldPosition.y > 6.3 && brWorldPosition.y < 6.7) discard;`);
+            shader.fragmentShader = shader.fragmentShader.replace("#include <clipping_planes_fragment>", `#include <clipping_planes_fragment>
+              bool ladderHatch = abs(brWorldPosition.x - ${MAP_LADDER.x.toFixed(4)}) < 1.1 &&
+                brWorldPosition.z >= ${(MAP_LADDER.z - 1.5).toFixed(4)} && brWorldPosition.z <= ${(MAP_LADDER.z + 1.5).toFixed(4)};
+              bool ventDrop = abs(brWorldPosition.x - ${VENT_DROP.x.toFixed(4)}) < ${VENT_DROP_HALF_WIDTH.toFixed(4)} &&
+                abs(brWorldPosition.z - ${VENT_DROP.z.toFixed(4)}) < ${VENT_DROP_HALF_DEPTH.toFixed(4)};
+              if ((ladderHatch || ventDrop) && brWorldPosition.y > 6.3 && brWorldPosition.y < 6.7) discard;`);
           };
           material.customProgramCacheKey = () => "backrooms-roof-hatch";
         }
