@@ -13,6 +13,16 @@ describe("Backrooms physical inventory", () => {
             expect(s.desks.some(d => d.x === p.x && d.z === p.z)).toBe(false);
         }
     });
+    it("spawns exactly three ladder rungs in separated, seed-randomized map areas", () => {
+        const sessions = [1, 2, 3, 4].map(seed => createSession(0, seed));
+        const locations = sessions.map(s => {
+            const rungs = s.props.filter(p => p.kind === "rung");
+            expect(rungs).toHaveLength(3);
+            expect(Math.max(...rungs.map(p => p.z)) - Math.min(...rungs.map(p => p.z))).toBeGreaterThan(60);
+            return JSON.stringify(rungs.map(({ x, z }) => [x, z]));
+        });
+        expect(new Set(locations).size).toBeGreaterThan(1);
+    });
     it("spawns fireworks on desks and in drawers without legacy guns or ammo", () => {
         for (let index = 0; index < 8; index++) {
             const s = createSession(index, 1);
@@ -35,6 +45,15 @@ describe("Backrooms physical inventory", () => {
                 expect(visibleProp(s, p)).toBe(true);
             }
         }
+    });
+    it("randomizes fireworks across available desks without changing their stock", () => {
+        const locations = [1, 2, 3, 4, 5, 6].map(seed => {
+            const s = createSession(1, seed);
+            const tableItems = s.props.filter(p => p.id.startsWith("firework-table-"));
+            expect(tableItems).toHaveLength(2);
+            return JSON.stringify(tableItems.map(({ x, z }) => [x, z]));
+        });
+        expect(new Set(locations).size).toBeGreaterThan(1);
     });
     it("collects firework stock and replicates it through host claims and snapshots", () => {
         const host = createSession(1, 3), guest = createSession(1, 3);

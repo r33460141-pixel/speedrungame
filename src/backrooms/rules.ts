@@ -14,6 +14,11 @@ const BACKROOMS_WALK_JUMP_IMPULSE = 3.2;
 export const PITWALL_TRAP_BONUS_POINTS = 500;
 export const PITWALL_TRAP_FALL_SECONDS = 1.25;
 const LADDER_CLIMB_SECONDS = VENT_FLOOR / 2.4;
+const LOBBY_RUNG_DESK_ZONES = [
+  [0, 3, 4, 9],
+  [1, 5, 6, 10],
+  [2, 7, 8, 11],
+] as const;
 export const LEVELS = [
   { id: "0", name: "The Lobby", task: "Find 3 ladder rungs and repair the ladder. Collect the key in the vent, then open the door beyond the pitfalls.", item: "Key", required: 1, theme: "office", entity: "Entity 3" },
   { id: "1", name: "Habitable Zone", task: "Restore power with 3 fuses, then open the service door.", item: "Fuse", required: 3, theme: "garage", entity: "Captain Clark-inspired" },
@@ -142,10 +147,18 @@ export function createSession(index = 0, seed = 1, timeLimit = DEFAULT_TIME_LIMI
     Object.assign(body, MAP_START); Object.assign(session.me, MAP_START);
     const keySpots = MAP_KEY_SPOTS;
     session.props = keySpots.map((p, i) => ({ ...p, id: `item-${i}`, kind: "objective", y: VENT_FLOOR + .08 }));
-    session.props.push(...[{ x: 28, z: 190 }, { x: 48, z: 140 }, { x: 28, z: 100 }].map((p, i) => ({ ...p, id: `rung-${i}`, kind: "rung" as const, y: .6 })),
-      { ...MAP_LADDER, id: "ladder", kind: "ladder", y: 0 }, { ...MAP_EXIT, id: "exit", kind: "exit", y: 0 });
     session.desks = [{ x: 28, z: 200, rotation: 0 }, { x: 48, z: 150, rotation: 0 }, { x: 68, z: 100, rotation: 0 }];
-    session.desks.push(... [{ x: 50.5, z: 225 }, { x: 28, z: 180 }, { x: 58, z: 160 }, { x: 48, z: 130 }, { x: 68, z: 110 }, { x: 28, z: 90 }].map(([x, z]) => ({ x, z, rotation: 0 as const })));
+    session.desks.push(... [
+      [50.5, 225], [28, 180], [58, 160], [48, 130], [68, 110], [28, 90],
+      [28, 190], [48, 140], [28, 100],
+    ].map(([x, z]) => ({ x, z, rotation: 0 as const })));
+    for (const [i, zone] of LOBBY_RUNG_DESK_ZONES.entries()) {
+      const deskIndex = zone[Math.floor(session.rand() * zone.length)];
+      const spawn = deskIndex === undefined ? undefined : session.desks[deskIndex];
+      if (!spawn) throw new Error("Missing ladder rung spawn location");
+      session.props.push({ id: `rung-${i}`, kind: "rung", x: spawn.x, y: .6, z: spawn.z });
+    }
+    session.props.push({ ...MAP_LADDER, id: "ladder", kind: "ladder", y: 0 }, { ...MAP_EXIT, id: "exit", kind: "exit", y: 0 });
     Object.assign(session.monster, { x: 28, z: 100 });
   }
   // Collectibles rest on table tops; no raised parkour objectives.
@@ -155,6 +168,11 @@ export function createSession(index = 0, seed = 1, timeLimit = DEFAULT_TIME_LIMI
   }
   session.desks = session.desks.filter((d, i, list) => list.findIndex(other => other.x === d.x && other.z === d.z) === i);
   const originalDesks = session.desks;
+  const fireworkDeskPool = originalDesks.map((_, index) => index).filter(index => {
+    const desk = originalDesks[index];
+    return !!desk && !session.props.some(p =>
+      (p.kind === "objective" || p.kind === "rung") && Math.hypot(p.x - desk.x, p.z - desk.z) < 2.6);
+  });
   const deskKeepouts = [
     { x: body.x, z: body.z, radius: 1.2 },
     { x: session.monster.x, z: session.monster.z, radius: 1.2 },
@@ -169,8 +187,10 @@ export function createSession(index = 0, seed = 1, timeLimit = DEFAULT_TIME_LIMI
     const desk = session.desks[deskIndex];
     if (desk) { p.x = desk.x; p.z = desk.z; }
   }
-  const fireworkDeskIndexes = [...new Set([0, Math.floor((session.desks.length - 1) / 2)])];
-  for (const [slot, deskIndex] of fireworkDeskIndexes.entries()) {
+  for (let slot = 0; slot < 2 && fireworkDeskPool.length; slot++) {
+    const poolIndex = Math.floor(session.rand() * fireworkDeskPool.length);
+    const deskIndex = fireworkDeskPool.splice(poolIndex, 1)[0];
+    if (deskIndex === undefined) throw new Error("Missing firework desk spawn location");
     const desk = session.desks[deskIndex];
     if (!desk) continue;
     const drawer = deskLocalToWorld(desk, DRAWER_X, .65);
