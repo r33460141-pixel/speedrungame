@@ -85,7 +85,7 @@ export function EntitySkinUpload() {
     <p className="mt-1 text-xs text-muted-foreground">Choose an image or GIF for Backrooms. In shared rooms, your selected skin is shown to the group. Static images are optimized for sharing; animated GIFs must be 600 KB or smaller. Your choice resets when you refresh.</p>
     <input ref={input} type="file" accept="image/*" aria-label="Choose an image or GIF for Entity 3" className="sr-only" onChange={upload} />
     <div className="mt-2 flex flex-wrap items-center gap-2">
-      <Button type="button" size="sm" variant="outline" onClick={() => input.current?.click()}>{skin ? "Change image/GIF" : "Upload image/GIF"}</Button>
+      <Button type="button" size="sm" variant="outline" onClick={() => input.current?.click()}>{skin ? "Change image" : "Upload image"}</Button>
       {skin && <Button type="button" size="sm" variant="outline" onClick={() => { setLocalEntitySkin(null); setError(""); }}>Restore default</Button>}
       {skin && <span role="status" className="text-xs text-muted-foreground">{skin.shareUrl ? "Ready to share in multiplayer" : "This file will only appear on this device in multiplayer"}</span>}
     </div>

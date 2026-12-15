@@ -13,6 +13,7 @@ import clarkRunningAsset from "@/assets/models/supplied-clark.glb.asset.json";
 import playerAsset from "@/assets/models/supplied-player.usdz.asset.json";
 import mapAsset from "@/assets/models/supplied-lobby.glb.asset.json";
 import fistsAsset from "@/assets/models/supplied-fists.glb.asset.json";
+import exitSignUrl from "@/assets/models/exit_sign.glb?url";
 import { AnimatedCharacter } from "./AnimatedCharacter";
 import { HazmatAvatar, ImportedMap } from "./UploadedModels";
 import { Viewmodel } from "./Viewmodel";
@@ -28,6 +29,7 @@ import { lightsLit } from "@/game/render-performance";
 import { FireworkModel, fireworkModelUrl } from "./FireworkModel";
 import type { ItemKind } from "./inventory";
 import { drawEntitySkin, type EntitySkin } from "./entity-skin";
+import { HUT_WALLS } from "./furniture";
 
 function FallbackCharacter({ monster = false }: { monster?: boolean }) {
   return <mesh position={[0, monster ? 1.2 : .98, 0]}>
@@ -142,6 +144,57 @@ function KeyShape({ mats }: { mats: Materials }) {
     <Box at={[.4, -.07, 0]} size={[.055, .15, .055]} material={mats.key} />
   </group>;
 }
+function ExitSignModel({ session }: { session: Session }) {
+  const { scene } = useGLTF(exitSignUrl);
+  const glow = useRef<THREE.PointLight>(null), lastLit = useRef<boolean | null>(null);
+  const model = useMemo(() => {
+    const clone = scene.clone(true), emissiveMaterials: THREE.MeshStandardMaterial[] = [];
+    clone.traverse(object => {
+      if (!(object instanceof THREE.Mesh)) return;
+      const makeEmissive = (source: THREE.Material) => {
+        const material = source.clone();
+        if (material instanceof THREE.MeshStandardMaterial) {
+          material.emissive.copy(material.color);
+          material.emissiveMap = material.map;
+          material.emissiveIntensity = .35;
+          emissiveMaterials.push(material);
+        }
+        return material;
+      };
+      object.material = Array.isArray(object.material)
+        ? object.material.map(makeEmissive)
+        : makeEmissive(object.material);
+      object.castShadow = true;
+      object.receiveShadow = true;
+    });
+    clone.updateMatrixWorld(true);
+    const bounds = new THREE.Box3().setFromObject(clone);
+    const size = bounds.getSize(new THREE.Vector3()), center = bounds.getCenter(new THREE.Vector3());
+    const scale = 1.25 / Math.max(size.x, size.y, size.z, .001);
+    const holder = new THREE.Group();
+    holder.add(clone);
+    holder.scale.setScalar(scale);
+    holder.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
+    return { holder, emissiveMaterials };
+  }, [scene]);
+  useFrame(() => {
+    const lit = lightsLit(lightState(session.elapsed, session.timeLimit), session.elapsed);
+    if (lit === lastLit.current) return;
+    lastLit.current = lit;
+    for (const material of model.emissiveMaterials) material.emissiveIntensity = lit ? .35 : 1.8;
+    if (glow.current) glow.current.intensity = lit ? .35 : 2.5;
+  });
+  return <>
+    <primitive object={model.holder} dispose={null} />
+    <pointLight ref={glow} position={[0, 0, .2]} color="#8cffae" intensity={.35} distance={3.5} decay={2} />
+  </>;
+}
+function ExitSignFallback() {
+  return <group>
+    <mesh><boxGeometry args={[1.25, .34, .06]} /><meshBasicMaterial color="#087d36" /></mesh>
+    <mesh position={[0, 0, .035]}><boxGeometry args={[.82, .18, .012]} /><meshBasicMaterial color="white" /></mesh>
+  </group>;
+}
 // Nine rung slots: three are gone until the found rungs are fitted, two stay chipped for good.
 const LADDER_SLOTS = ["whole", "notched", "missing", "whole", "missing", "splintered", "whole", "missing", "whole"] as const;
 function Ladder({ repaired, rungsPlaced, mats }: { repaired: boolean; rungsPlaced: number; mats: Materials }) {
@@ -201,7 +254,7 @@ function Props({ s, mats }: { s: Session; mats: Materials }) {
         {[-1, 1].map((side) => <Box key={`vent-wall-${side}`} at={[side * 1.2, 1.1, 0]} size={[.2, 2.2, ventLength]} material={mats.metal} />)}
         <Box at={[0, 2.28, 0]} size={[2.6, .15, ventLength]} material={mats.metal} />
         <Box at={[0, 1.1, ventEndOffset]} size={[2.6, 2.2, .2]} material={mats.metal} />
-        <Box at={[0, 1.1, -ventEndOffset]} size={[2.6, 2.2, .2]} material={mats.metal} />
+        {dropStart > VENT_START.z && <Box at={[0, 1.1, -ventEndOffset]} size={[2.6, 2.2, .2]} material={mats.metal} />}
         {ventLights.map((z, i) => <Box key={i} at={[0, 2.16, z]} size={[2, .03, .15]} material={mats.light} />)}
       </group>
     </>}
@@ -221,17 +274,22 @@ function Props({ s, mats }: { s: Session; mats: Materials }) {
       {p.kind === "exit" && <>
         {s.index !== 0 && <Box at={[0, 1.15, .25]} size={[1.7, 2.3, .18]} material={mats.metal} />}
         <Box at={[0, 2.45, .12]} size={[1.5, .22, .07]} material={s.index === 0 ? mats.ceiling : mats.exit} />
+        <group position={[0, 2.78, .18]}>
+          <ModelBoundary assetUrl={exitSignUrl} fallback={<ExitSignFallback />}>
+            <Suspense fallback={<ExitSignFallback />}><ExitSignModel session={s} /></Suspense>
+          </ModelBoundary>
+        </group>
       </>}
       </group>;
     })}
-    {s.desks.map(({ x, z }, i) => <group key={`desk-${i}`} position={[x, 0, z]}>
+    {s.desks.map((desk, i) => <group key={`desk-${i}`} position={[desk.x, 0, desk.z]} rotation={[0, desk.rotation * Math.PI / 2, 0]}>
       <ModelBoundary assetUrl={deskAsset.url} fallback={null}><Suspense fallback={null}><UploadedDesk open={s.opened.includes(`drawer-${i}`)} /></Suspense></ModelBoundary>
     </group>)}
     {level.theme === "pools" && ([[12, 6], [20, 16], [13, 26]] as const).map(([x, z], i) => <Box key={i} at={[x, .015, z]} size={[7, .025, 5]} material={mats.water} />)}
     {["pipes", "electrical"].includes(level.theme) && [5, 15, 26].map((z) => <group key={z} position={[0, 0, z]}>
       <mesh position={[19, 3.7, 0]} rotation-z={Math.PI / 2} material={mats.metal}><cylinderGeometry args={[.22, .22, 34, 10]} /></mesh>
     </group>)}
-    {level.theme === "hills" && ([[5, 12], [25, 15], [8, 29]] as const).map(([x, z], i) => <group key={i} position={[x, 0, z]}>
+    {level.theme === "hills" && HUT_WALLS.map(([x, z], i) => <group key={i} position={[x, 0, z]}>
       <Box at={[0, 1.5, 0]} size={[4, 3, 4]} material={mats.wall} />
       <mesh position={[0, 3.5, 0]} rotation-y={Math.PI / 4} material={mats.wood}><coneGeometry args={[3.5, 2, 4]} /></mesh>
       <Box at={[0, .9, 2.01]} size={[.8, 1.8, .06]} material={mats.metal} />
@@ -372,11 +430,10 @@ function Scene({ live, revision, entitySkin, onInteraction, onEnd }: { live: Liv
       glReady.current?.setAttribute("data-death-ready", "1");
     }
     const p = nearby(s), thing = nearThing(s);
-    const oppositeSide = Math.abs(s.body.z - (MAP_LADDER.z - .5)) < 1;
     const ladderPrompt = s.climbing
       ? s.climbing.direction === "up" ? "W · Climbing (S reverses)" : "S · Climbing (W reverses)"
       : s.body.y >= VENT_FLOOR - .1
-        ? oppositeSide ? "S · Descend from opposite side" : "Move around ladder to descend from the other side"
+          ? "S · Climb down"
         : "W · Climb ladder";
     const text = p ? p.kind === "exit" ? s.index === 0 ? "Q · Open exit door" : "Q · Exit" : p.kind === "ladder" ? s.repaired ? ladderPrompt : rungCount(s) > s.rungsPlaced ? `Q · Place rung (${s.rungsPlaced}/3)` : `Q · Find rungs (${s.rungsPlaced}/3)` : `Q · ${p.kind === "rung" ? "Ladder rung" : p.kind === "firework" ? "Firework" : level.item}` : thing ? s.opened.includes(`drawer-${thing.i}`) ? "Open drawer" : "Q · Open drawer" : "";
     if (text !== prompt.current) { prompt.current = text; const el = document.getElementById("backrooms-prompt"); if (el) el.textContent = text; }
@@ -410,7 +467,7 @@ function Scene({ live, revision, entitySkin, onInteraction, onEnd }: { live: Liv
 export function BackroomsCanvas(props: { live: Live; revision: number; entitySkin: EntitySkin | null; onInteraction: () => void; onEnd: () => void }) {
   // Fetch models that only appear mid-run while the briefing is still on screen.
   useEffect(() => {
-    for (const url of [fistsAsset.url, keyAsset.url, fireworkModelUrl]) useGLTF.preload(url);
+    for (const url of [fistsAsset.url, keyAsset.url, fireworkModelUrl, exitSignUrl]) useGLTF.preload(url);
     // Other explorers wear this suit.
     useLoader.preload(USDLoader, playerAsset.url);
     preloadItemArtwork();

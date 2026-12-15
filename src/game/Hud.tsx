@@ -75,7 +75,7 @@ function LetterRack() {
   );
 }
 
-function MenuModal() {
+function MenuModal({ homeBackrooms = false }: { homeBackrooms?: boolean }) {
   const phase = useGame((s) => s.phase);
   const [, bump] = useState(0);
   const [waiting, setWaiting] = useState<Action | null>(null);
@@ -109,6 +109,7 @@ function MenuModal() {
           </div>
         ))}
       </div>
+      {homeBackrooms && phase === "home" && <EntitySkinUpload />}
       <div className="mt-3 grid grid-cols-2 gap-2">
         <Button variant="ghost" onClick={() => { resetBinds(); bump((n) => n + 1); }} className="border-2 border-panel-edge py-1 font-pixel">Reset</Button>
         <Button variant="ghost" onClick={() => openModal({ kind: "tutorial" })} className="border-2 border-panel-edge py-1 font-pixel">Tutorial</Button>
@@ -175,7 +176,6 @@ function HomeScreen() {
               <Button variant="ghost" type="button" onClick={() => openModal({ kind: "menu" })} className="px-2 py-1 font-pixel text-xs text-muted-foreground hover:bg-panel/60 hover:text-foreground">Controls</Button>
             </div>
           </div>
-          {mode === "backrooms" && <div className="flex justify-end pb-2"><EntitySkinUpload /></div>}
           <div className="mt-1.5 flex gap-1 sm:gap-5">
             {(["play", "tutorial", "leaderboard"] as const).map((t) => (
               <Button variant="ghost" key={t} type="button" onClick={() => setTab(t)} className={`min-w-0 px-2 border-b-2 pb-2 font-pixel text-xs sm:text-sm transition-colors ${tab === t ? "border-play-btn text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
@@ -236,6 +236,7 @@ function HomeScreen() {
           </div>
         </footer>
       </div>
+      {modal?.kind === "menu" && <MenuModal homeBackrooms={mode === "backrooms"} />}
     </div>
   );
 }
@@ -319,6 +320,7 @@ function EstimateScreen() {
   const round = useGame((s) => s.round), est = useGame((s) => s.estimates), times = useGame((s) => s.times);
   const [prediction, setPrediction] = useState("");
   const predictedMs = parsePrediction(prediction);
+  const start = () => { if (predictedMs !== null) startRound(predictedMs); };
   const [board, setBoard] = useState<Entry[] | null>(null);
   return (
     <Screen>
@@ -331,11 +333,11 @@ function EstimateScreen() {
         <li>Place stone (right-click) to mark your path and run faster. Sprint (Shift) and jump to go even faster.</li>
       </ul>
       {round === 2 && <p className="mb-2 font-mono text-lg">Round 1: you guessed {formatTime((est[0] ?? 0))}, it took {formatTime((times[0] ?? 0))}.</p>}
-      <PredictionInput value={prediction} onChange={setPrediction} />
+      <PredictionInput value={prediction} onChange={setPrediction} onEnter={start} />
       {prediction && predictedMs === null && <p role="alert" className="font-mono text-lg text-destructive">Enter a positive time like 03:45, with seconds in steps of 5 (00, 05, 10 … 55).</p>}
       <Button variant="ghost" onClick={() => setBoard(board ? null : loadBoard())} className="mt-2 w-full border-2 border-panel-edge py-1.5 font-pixel">Leaderboard · this device</Button>
       {board && (board.length ? <Board list={board} /> : <p className="mt-2 font-mono text-xl">No completed runs yet.</p>)}
-      <Button variant="ghost" disabled={predictedMs === null} onClick={() => { if (predictedMs !== null) startRound(predictedMs); }} className="mt-3 w-full bg-primary py-2.5 font-pixel text-xl text-primary-foreground disabled:opacity-40">Start round {round}</Button>
+      <Button variant="ghost" disabled={predictedMs === null} onClick={start} className="mt-3 w-full bg-primary py-2.5 font-pixel text-xl text-primary-foreground disabled:opacity-40">Start round {round}</Button>
     </Screen>
   );
 }
@@ -477,7 +479,7 @@ export function Hud() {
       {phase === "intro" && <EstimateScreen />}
       {phase === "result" && <ResultScreen />}
       {phase === "final" && <FinalScreen />}
-      {modal?.kind === "menu" && <MenuModal />}
+      {phase !== "home" && modal?.kind === "menu" && <MenuModal />}
       {modal?.kind === "tutorial" && <TutorialModal />}
     </div>
   );

@@ -11,11 +11,11 @@ export function AccuracyBoard({ list }: { list: Entry[] }) {
   </div>;
 }
 
-export function PredictionInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+export function PredictionInput({ value, onChange, onEnter }: { value: string; onChange: (value: string) => void; onEnter?: () => void }) {
   return <div className="mt-3 font-mono">
     <h2 className="mb-2 text-xl text-primary">Time estimation and leaderboard</h2>
     <label htmlFor="predicted-time" className="text-xl">Predicted completion time (minutes:seconds, seconds in steps of 5)</label>
-    <input id="predicted-time" type="text" inputMode="text" placeholder="3:45" maxLength={6} value={value} onChange={e => onChange(e.target.value)} className="mt-1 w-full border-2 border-panel-edge bg-hud px-3 py-2 text-xl" />
+    <input id="predicted-time" type="text" inputMode="text" placeholder="3:45" maxLength={6} value={value} onChange={e => onChange(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && onEnter) { e.preventDefault(); onEnter(); } }} className="mt-1 w-full border-2 border-panel-edge bg-hud px-3 py-2 text-xl" />
     <p className="mt-1 text-lg text-muted-foreground">Review the objectives, then predict your time. Lower |Predicted − Actual| ranks higher.</p>
   </div>;
 }

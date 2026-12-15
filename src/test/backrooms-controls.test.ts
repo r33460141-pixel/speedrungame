@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { isTypingTarget } from "@/backrooms/input";
 import { defaultBackroomsSettings, loadBackroomsSettings, saveBackroomsSettings, setBackroomsBind } from "@/backrooms/controls";
 import { canLeave, completionScreen, createSession, interact, shouldShowEntity3Jumpscare, stepSession } from "@/backrooms/rules";
-import { DESK_TOP } from "@/backrooms/furniture";
+import { DESK_TOP, deskLocalToWorld, deskWorldToLocal } from "@/backrooms/furniture";
 import { MAP_EXIT, MAP_LADDER, VENT_DROP, VENT_END, VENT_FLOOR } from "@/backrooms/uploaded-map";
 import { INVENTORY_KEY, INTERACT_KEY, hotbarIndex, cycleSlot, swapSlots } from "@/backrooms/inventory";
 import { collides } from "@/game/sim";
@@ -42,19 +42,21 @@ describe("Backrooms requested controls and escape", () => {
     expect(cycleSlot(0, -1)).toBe(8);
     expect(swapSlots(["fists", "objective", null], 1, 2)).toEqual(["fists", null, "objective"]);
   });
-  it("jumps onto and over a desk", () => {
+  it("jumps onto a desk backed against a wall", () => {
     const s = createSession(1);
     s.host = false;
     const desk = s.desks[0];
     if (!desk) throw new Error("Missing desk");
-    Object.assign(s.body, { x: desk.x, z: desk.z - 2, y: 0, vy: 0, grounded: true, vx: 0, vz: 0 });
+    const start = deskLocalToWorld(desk, 0, 2), front = deskLocalToWorld(desk, 0, 1);
+    const yaw = Math.atan2(front.x - desk.x, front.z - desk.z);
+    Object.assign(s.body, { x: start.x, z: start.z, y: 0, vy: 0, grounded: true, vx: 0, vz: 0 });
     let highest = s.body.y;
     for (let i = 0; i < 40; i++) {
-      stepSession(s, { forward: 1, strafe: 0, yaw: Math.PI, sprint: false, jump: i === 0, crouch: false }, .05);
+      stepSession(s, { forward: 1, strafe: 0, yaw, sprint: false, jump: i === 0, crouch: false }, .05);
       highest = Math.max(highest, s.body.y);
     }
     expect(highest).toBeGreaterThan(DESK_TOP);
-    expect(s.body.z).toBeGreaterThan(desk.z + .8);
+    expect(deskWorldToLocal(desk, s.body.x, s.body.z).z).toBeLessThan(2);
   });
   it("isolates room code typing from game keybinds", () => {
     expect(isTypingTarget(document.createElement("input"))).toBe(true);
@@ -80,7 +82,7 @@ describe("Backrooms requested controls and escape", () => {
     expect(s.complete).toBe(false);
     expect(s.body.z).toBeGreaterThan(VENT_END.z);
     expect(s.body.y).toBeCloseTo(VENT_FLOOR, 3);
-    Object.assign(s.body, { x: MAP_LADDER.x, z: MAP_LADDER.z - .5 });
+    Object.assign(s.body, { x: MAP_LADDER.x, z: MAP_LADDER.z + .5 });
     for (let t = 0; t < 100 && s.body.y > 0; t++) {
       stepSession(s, { forward: -1, strafe: 0, yaw: 0, sprint: false, jump: false, crouch: false }, .05);
     }

@@ -5,9 +5,9 @@ export const mapPoint = (x: number, z: number) => ({ x: x * MAP_TRANSFORM.scale 
 export const MAP_START = { x: 48, z: 230 };
 export const MAP_LADDER = { x: 48, z: 80 };
 export const VENT_FLOOR = MAP_CEILING + .4;
-export const VENT_START = { x: MAP_LADDER.x, z: MAP_LADDER.z - 12 };
+export const VENT_START = { x: MAP_LADDER.x, z: MAP_LADDER.z };
 export const VENT_END = { x: MAP_LADDER.x, z: MAP_LADDER.z + 16 };
-export const VENT_DROP = { x: MAP_LADDER.x, z: MAP_LADDER.z - 10 };
+export const VENT_DROP = { ...MAP_LADDER };
 export const VENT_DROP_HALF_WIDTH = .9;
 export const VENT_DROP_HALF_DEPTH = .9;
 export const MAP_KEY_SPOTS = [{ x: MAP_LADDER.x, z: VENT_END.z - 1.5 }] as const;

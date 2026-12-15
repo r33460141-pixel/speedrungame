@@ -71,7 +71,7 @@ export function BackroomsGame() {
   const [playerName, setPlayerName] = useState("Explorer"), [joinCode, setJoinCode] = useState("");
   playerNameRef.current = playerName;
   const [scare, setScare] = useState(false), [copied, setCopied] = useState(false);
-  const [playerStunned, setPlayerStunned] = useState(false);
+  const [playerStunned, setPlayerStunned] = useState(false), [stunSecondsRemaining, setStunSecondsRemaining] = useState(0);
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const entitySkin = useEntitySkin();
@@ -135,6 +135,7 @@ export function BackroomsGame() {
   const start = () => {
     if (netViewRef.current.status === "guest" && !netViewRef.current.hostFound) return;
     if (screenRef.current === "brief") {
+      if ((!networked && !validTimeLimit) || predictedMs === null || netViewRef.current.status === "connecting") return;
       const estimateMs = parsePrediction(predictionRef.current);
       if (estimateMs === null) return;
       const current = live.current.session, tile = `${Math.floor(current.body.x)},${Math.floor(current.body.z)}`;
@@ -151,7 +152,7 @@ export function BackroomsGame() {
   };
   const resetSession = (index: number, nextSeed: number, host: boolean, automatic = false) => {
     if (!automatic) release();
-    keys.current.clear(); setScare(false); setPlayerStunned(false); selectSlot(0, false); setInventoryOpen(false); inventoryRef.current = false; live.current.aiming = false;
+    keys.current.clear(); setScare(false); setPlayerStunned(false); setStunSecondsRemaining(0); selectSlot(0, false); setInventoryOpen(false); inventoryRef.current = false; live.current.aiming = false;
     run.current = null; resultRef.current = null; setResult(null); setReflection(null); setSaved(false); setBoard(null); setPrediction(""); predictionRef.current = "";
     const next = createSession(index, nextSeed, live.current.session.timeLimit); next.host = host;
     if (host) setTimeLimitInput(formatDurationInput(next.timeLimit));
@@ -447,6 +448,7 @@ export function BackroomsGame() {
       syncControls();
       if (run.current && !current.dead && !current.complete && !current.failed) trackActivity(current, run.current);
       setPlayerStunned(playerIsStunned(current));
+      setStunSecondsRemaining(Math.ceil(Math.max(0, current.playerStunUntil - Date.now()) / 1000));
       setSnapshotState(previous => Math.floor(previous.elapsed) === Math.floor(current.elapsed) && previous.timeLimit === current.timeLimit
         ? previous : { elapsed: current.elapsed, timeLimit: current.timeLimit });
       if (current.events.length) for (const event of current.events.splice(0)) handleEvent(event, current.host && isNetworked());
@@ -512,7 +514,7 @@ export function BackroomsGame() {
   return <div ref={root} className="backrooms fixed inset-0 overflow-hidden bg-hud text-foreground">
     <BackroomsCanvas live={live.current} revision={revision} entitySkin={entitySkin} onInteraction={use} onEnd={end} />
     {playerStunned && <div data-player-stunned="true" className="pointer-events-none absolute inset-0 z-40 bg-destructive/40">
-      <p role="status" className="absolute inset-x-0 top-[38%] text-center font-mono text-2xl text-foreground">STUNNED · 5 SECONDS</p>
+      <p role="status" className="absolute inset-x-0 top-[38%] text-center font-mono text-2xl text-foreground">STUNNED · {stunSecondsRemaining} SECOND{stunSecondsRemaining === 1 ? "" : "S"}</p>
     </div>}
     {scare && shouldShowEntity3Jumpscare(s) && settings.jumpscareEnabled
       ? <div data-entity3-jumpscare="true" aria-hidden="true" className="pointer-events-none absolute inset-0 z-[60] bg-black">
@@ -578,7 +580,7 @@ export function BackroomsGame() {
               <p><strong className="text-foreground">Controls:</strong> Move with your configured keys (WASD by default; arrow keys also work), look with the mouse, and use Controls &amp; sensitivity to change your keybinds or mouse sensitivity. Press {backroomsKeyName(settings.binds.interact)} near an item or mechanism to use it; press {backroomsKeyName(settings.binds.inventory)} for inventory; Escape pauses.</p>
               <p><strong className="text-foreground">Fireworks:</strong> Pick one up from a desk or drawer, select it in your hotbar, then press {backroomsKeyName(settings.binds.punch)} to throw it. The blast stuns nearby players and the horror character for five seconds, distracts the character, and briefly lights the room when it is dark.</p>
               <p><strong className="text-foreground">Your objective:</strong> {s.index === 0
-                ? `Find the ladder rungs and use ${backroomsKeyName(settings.binds.interact)} at the ladder to place them one at a time. Once all 3 are in place, hold ${backroomsKeyName(settings.binds.forward)} to climb up, then move to the opposite side and hold ${backroomsKeyName(settings.binds.back)} to climb down. Reverse direction mid-climb or jump off at any time. Find the key in the vent; its drop opening leads to the other side of the ladder, toward the pitfalls and exit.`
+                ? `Find the ladder rungs and use ${backroomsKeyName(settings.binds.interact)} at the ladder to place them one at a time. Once all 3 are in place, hold ${backroomsKeyName(settings.binds.forward)} to climb up and ${backroomsKeyName(settings.binds.back)} to climb down. You can reverse direction mid-climb or jump off at any time. The vent opening is directly above the ladder; find the key at the far end, then return to the opening and drop down to reach the pitfalls and exit.`
                 : s.index === 7
                   ? "Run straight for the exit. The hunt is already underway, so keep moving and avoid obstacles."
                   : `Find the ${level.required} ${level.item.toLowerCase()}s, then reach and open the exit.`}</p>
@@ -634,13 +636,15 @@ export function BackroomsGame() {
         </div>}
 
         {screen === "brief" && <div className="mt-5 border-y border-panel-edge py-4">
-          <PredictionInput value={prediction} onChange={setPrediction} />
+          <PredictionInput value={prediction} onChange={setPrediction} onEnter={start} />
           {prediction && predictedMs === null && <p role="alert" className="font-mono text-lg text-destructive">Enter a positive time like 3:45, with seconds in steps of 5 (00, 05, 10 … 55).</p>}
           <p className="mb-3 font-mono text-lg text-muted-foreground">Your prediction is separate from the phase time limit. In shared rooms, actual time starts when you enter.</p>
           <Button variant="ghost" onClick={() => setBoard(board ? null : loadBoard(`backrooms-level-${s.index}`))}>Leaderboard · this device · Level {level.id}</Button>
           {board && (board.length ? <AccuracyBoard list={board} /> : <p className="font-mono text-lg">No completed runs yet.</p>)}
           <label className="font-mono text-lg text-muted-foreground" htmlFor="time-limit">Time limit (minutes:seconds)</label>
-          <input id="time-limit" type="text" inputMode="text" maxLength={6} placeholder="5:00" className={`${inputClass} mt-1 w-full`} value={netView.status === "guest" ? formatDurationInput(s.timeLimit) : timeLimitInput} disabled={networked || netView.status === "connecting"} aria-invalid={!networked && !validTimeLimit} onChange={(event) => {
+          <input id="time-limit" type="text" inputMode="text" maxLength={6} placeholder="5:00" className={`${inputClass} mt-1 w-full`} value={netView.status === "guest" ? formatDurationInput(s.timeLimit) : timeLimitInput} disabled={networked || netView.status === "connecting"} aria-invalid={!networked && !validTimeLimit} onKeyDown={(event) => {
+            if (event.key === "Enter") { event.preventDefault(); start(); }
+          }} onChange={(event) => {
             const value = event.target.value; setTimeLimitInput(value);
             const limitMs = parseTime(value);
             if (limitMs !== null) {

@@ -265,7 +265,7 @@ describe("Backrooms hiding, loot and hunt rules", () => {
         expect(nextObjective(s)).toBe("Climb down the ladder");
         expect(nextObjective(createSession(1))).toContain("Find fuse");
     });
-    it("climbs up from one side and descends from the opposite side", () => {
+    it("climbs and descends from the same ladder side, and also supports the opposite side", () => {
         const s = createSession(0);
         s.repaired = true;
         s.host = false;
@@ -281,18 +281,16 @@ describe("Backrooms hiding, loot and hunt rules", () => {
         expect(s.climbed).toBe(true);
         expect(s.body.z).toBe(MAP_LADDER.z + .5);
 
-        stepSession(s, { ...IDLE, forward: -1 }, .05);
-        expect(s.climbing).toBeNull();
-        expect(s.body.y).toBe(VENT_FLOOR);
-        s.body.z = MAP_LADDER.z - .5;
-        expect(interact(s)).toBe("Move around to the opposite side, then move backward to descend");
-        expect(s.body.y).toBe(VENT_FLOOR);
+        expect(interact(s)).toBe("Move backward to climb down");
         for (let i = 0; i < 10; i++) stepSession(s, { ...IDLE, forward: -1 }, .05);
         expect(s.body.y).toBeGreaterThan(0);
         expect(s.body.y).toBeLessThan(VENT_FLOOR);
         for (let i = 0; i < 50 && s.body.y > 0; i++) stepSession(s, { ...IDLE, forward: -1 }, .05);
         expect(s.body.y).toBe(0);
         expect(s.body.z).toBe(MAP_LADDER.z - .5);
+
+        for (let i = 0; i < 10; i++) stepSession(s, { ...IDLE, forward: 1 }, .05);
+        expect(s.body.y).toBeGreaterThan(0);
     });
     it("lets a player reverse climbing direction and jump off without an entity", () => {
         const s = createSession(0);
@@ -318,11 +316,11 @@ describe("Backrooms hiding, loot and hunt rules", () => {
         expect(s.body.vy).toBeGreaterThan(0);
         expect(s.body.y).toBeGreaterThan(VENT_FLOOR / 2);
     });
-    it("extends the vent to a real drop opening opposite the ladder", () => {
-        expect(VENT_START.z).toBeLessThan(MAP_LADDER.z);
-        expect(VENT_DROP.z).toBeLessThan(MAP_LADDER.z);
-        expect(VENT_DROP.z).toBeGreaterThan(VENT_START.z);
-        expect(inVent(MAP_LADDER.x, VENT_DROP.z)).toBe(true);
+    it("places the vent opening above the ladder without extending behind it", () => {
+        expect(VENT_START.z).toBe(MAP_LADDER.z);
+        expect(VENT_DROP.z).toBe(MAP_LADDER.z);
+        expect(VENT_END.z).toBeGreaterThan(MAP_LADDER.z);
+        expect(inVent(MAP_LADDER.x, MAP_LADDER.z)).toBe(true);
         expect(inVentDrop(VENT_DROP.x, VENT_DROP.z)).toBe(true);
         expect(inVentDrop(VENT_DROP.x + 1, VENT_DROP.z)).toBe(false);
         expect(onMapFloor(VENT_DROP.x, VENT_DROP.z)).toBe(true);

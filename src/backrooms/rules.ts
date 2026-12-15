@@ -1,6 +1,6 @@
 import { rng, SIZE, WALL_H } from "@/game/maze";
 import { Voxels, stepBody, PLAYER_H, PLAYER_R, SPEED, SPRINT, type Body } from "@/game/sim";
-import { DESK_TOP, DRAWER_X, TABLE_PARTS, drawerParts, overlapsFurniture, voxelCollision } from "./furniture";
+import { DESK_TOP, DRAWER_X, HUT_WALLS, TABLE_PARTS, deskLocalToWorld, deskWorldToLocal, drawerParts, overlapsFurniture, placeDesksAgainstWalls, placeFurniturePart, voxelCollision, type DeskPosition } from "./furniture";
 import { MAP_TRANSFORM } from "./map-data";
 import { configureUploadedMap, overlapsPitwallHole, MAP_START, MAP_KEY_SPOTS, MAP_LADDER, MAP_EXIT, VENT_FLOOR } from "./uploaded-map";
 import { DEFAULT_TIME_LIMIT, validTimeLimitSeconds } from "./timer";
@@ -66,7 +66,7 @@ export interface Session {
   dead: boolean; complete: boolean; failed: boolean; body: Body; monster: Monster; props: Prop[]; vox: BackroomsVoxels;
   // Shared-world state. The host owns the character, the clock and the dead list.
   host: boolean; me: Player; others: Player[]; kills: string[]; hide: string | null;
-  lockers: Spot[]; desks: Spot[]; opened: string[]; inv: Inventory;
+  lockers: Spot[]; desks: DeskPosition[]; opened: string[]; inv: Inventory;
   projectiles: FireworkProjectile[]; explosions: FireworkExplosion[]; nextFireworkId: number;
   noises: { x: number; z: number; r: number }[]; events: GameEvent[]; rand: () => number; goal: { x: number; z: number } | null;
   playerStunUntil: number;
@@ -123,7 +123,7 @@ export function createSession(index = 0, seed = 1, timeLimit = DEFAULT_TIME_LIMI
     for (const [x, z] of ([[15, 10], [19, 17], [15, 24], [19, 31]] as const)) for (let dx = 0; dx < 3; dx++) v.set(x + dx, 0, z, 1);
   }
   props.push({ id: "exit", kind: "exit", x: index === 7 ? 18 : 34.5, y: index === 0 ? 3.1 : 0, z: 36.5 });
-  const run = level.theme === "run", spots = (list: [number, number][]) => run ? [] : list.map(([x, z]) => ({ x, z }));
+  const run = level.theme === "run", spots = (list: [number, number][]) => run ? [] : list.map(([x, z]) => ({ x, z, rotation: 0 as const }));
   const body = { x: index === 7 ? 18 : 7, y: 0, z: index === 7 ? 5 : 4, vy: 0, grounded: true };
   const mx = index === 7 ? 18 : 29, mz = index === 7 ? 1.5 : 28;
   const session: Session = { index, seed, elapsed: 0, timeLimit, collected: [], rungsPlaced: 0, repaired: false, climbed: false, dead: false, complete: false, failed: false,
@@ -144,31 +144,47 @@ export function createSession(index = 0, seed = 1, timeLimit = DEFAULT_TIME_LIMI
     session.props = keySpots.map((p, i) => ({ ...p, id: `item-${i}`, kind: "objective", y: VENT_FLOOR + .08 }));
     session.props.push(...[{ x: 28, z: 190 }, { x: 48, z: 140 }, { x: 28, z: 100 }].map((p, i) => ({ ...p, id: `rung-${i}`, kind: "rung" as const, y: .6 })),
       { ...MAP_LADDER, id: "ladder", kind: "ladder", y: 0 }, { ...MAP_EXIT, id: "exit", kind: "exit", y: 0 });
-    session.desks = [{ x: 28, z: 200 }, { x: 48, z: 150 }, { x: 68, z: 100 }];
-    session.desks.push(... [{ x: 50.5, z: 225 }, { x: 28, z: 180 }, { x: 58, z: 160 }, { x: 48, z: 130 }, { x: 68, z: 110 }, { x: 28, z: 90 }]);
+    session.desks = [{ x: 28, z: 200, rotation: 0 }, { x: 48, z: 150, rotation: 0 }, { x: 68, z: 100, rotation: 0 }];
+    session.desks.push(... [{ x: 50.5, z: 225 }, { x: 28, z: 180 }, { x: 58, z: 160 }, { x: 48, z: 130 }, { x: 68, z: 110 }, { x: 28, z: 90 }].map(([x, z]) => ({ x, z, rotation: 0 as const })));
     Object.assign(session.monster, { x: 28, z: 100 });
   }
   // Collectibles rest on table tops; no raised parkour objectives.
   for (const p of session.props) {
     if ((p.kind !== "objective" && p.kind !== "rung") || (index === 0 && p.kind === "objective")) continue;
-    session.desks.push({ x: p.x, z: p.z }); p.y = DESK_TOP + (p.kind === "rung" || index === 0 ? .045 : .325);
+    session.desks.push({ x: p.x, z: p.z, rotation: 0 }); p.y = DESK_TOP + (p.kind === "rung" || index === 0 ? .045 : .325);
   }
   session.desks = session.desks.filter((d, i, list) => list.findIndex(other => other.x === d.x && other.z === d.z) === i);
+  const originalDesks = session.desks;
+  const deskKeepouts = [
+    { x: body.x, z: body.z, radius: 1.2 },
+    { x: session.monster.x, z: session.monster.z, radius: 1.2 },
+    ...session.props.filter(p => p.kind !== "objective" && p.kind !== "rung").map(p => ({
+      x: p.x, z: p.z, radius: p.kind === "exit" || p.kind === "ladder" ? 1 : .5,
+    })),
+  ];
+  session.desks = placeDesksAgainstWalls(v, originalDesks, level.theme === "hills" ? HUT_WALLS : [], deskKeepouts);
+  for (const p of session.props) {
+    if (p.kind !== "objective" && p.kind !== "rung") continue;
+    const deskIndex = originalDesks.findIndex(d => d.x === p.x && d.z === p.z);
+    const desk = session.desks[deskIndex];
+    if (desk) { p.x = desk.x; p.z = desk.z; }
+  }
   const fireworkDeskIndexes = [...new Set([0, Math.floor((session.desks.length - 1) / 2)])];
   for (const [slot, deskIndex] of fireworkDeskIndexes.entries()) {
     const desk = session.desks[deskIndex];
     if (!desk) continue;
+    const drawer = deskLocalToWorld(desk, DRAWER_X, .65);
     session.props.push(
       { id: `firework-table-${slot}`, kind: "firework", x: desk.x, y: DESK_TOP + .08, z: desk.z },
-      { id: `drawer-loot-${deskIndex}`, kind: "firework", x: desk.x + DRAWER_X, y: .69, z: desk.z + .65 },
+      { id: `drawer-loot-${deskIndex}`, kind: "firework", x: drawer.x, y: .69, z: drawer.z },
     );
   }
   const baseCollision = v.collisionAt;
   v.collisionAt = (x, y, z) => {
     if (baseCollision ? baseCollision(x, y, z) : voxelCollision(v, x, y, z)) return true;
     const height = session.me.crouch ? .95 : PLAYER_H;
-    if (session.desks.some((d, i) => [...TABLE_PARTS, ...drawerParts(session.opened.includes(`drawer-${i}`))].some(part => overlapsFurniture(x, y, z, d.x, d.z, part, height)))) return true;
-    if (level.theme === "hills" && ([[5, 12], [25, 15], [8, 29]] as const).some(([ox, oz]) => overlapsFurniture(x, y, z, ox, oz, { at: [0, 1.5, 0], size: [4, 3, 4], material: "wood" }, height))) return true;
+    if (session.desks.some((d, i) => [...TABLE_PARTS, ...drawerParts(session.opened.includes(`drawer-${i}`))].some(part => overlapsFurniture(x, y, z, d.x, d.z, placeFurniturePart(d, part), height)))) return true;
+    if (level.theme === "hills" && HUT_WALLS.some(([ox, oz]) => overlapsFurniture(x, y, z, ox, oz, { at: [0, 1.5, 0], size: [4, 3, 4], material: "wood" }, height))) return true;
     return false;
   };
   return session;
@@ -215,13 +231,17 @@ export function dropPose(s: Session, p: Prop) {
   if (!p.id.startsWith("drawer-loot-")) return { x: p.x, y: p.y, z: p.z };
   const d = s.desks[Number(p.id.slice(12))];
   if (!d) return { x: p.x, y: p.y, z: p.z };
-  return { x: d.x + DRAWER_X, y: p.y, z: d.z + .65 };
+  const drawer = deskLocalToWorld(d, DRAWER_X, .65);
+  return { x: drawer.x, y: p.y, z: drawer.z };
 }
 export function nearby(s: Session) {
   return s.props.filter((p) => visibleProp(s, p)).find((p) => Math.hypot(p.x - s.body.x, p.z - s.body.z) < 2 && (Math.abs(p.y - s.body.y) < 2 || (p.kind === "ladder" && s.climbed && s.body.y >= VENT_FLOOR - .1)));
 }
 export function nearThing(s: Session): { kind: "drawer"; i: number } | null {
-  const b = s.desks.findIndex(d => Math.hypot(d.x + DRAWER_X - s.body.x, d.z + .5 - s.body.z) < 1.6);
+  const b = s.desks.findIndex(d => {
+    const drawer = deskLocalToWorld(d, DRAWER_X, .5);
+    return Math.hypot(drawer.x - s.body.x, drawer.z - s.body.z) < 1.6;
+  });
   return b >= 0 ? { kind: "drawer", i: b } : null;
 }
 export function interact(s: Session): string {
@@ -252,7 +272,7 @@ export function interact(s: Session): string {
       return s.repaired ? "Ladder repaired. Move forward to climb" : `Ladder rung placed · ${s.rungsPlaced}/3`;
     }
     return s.body.y >= VENT_FLOOR - .1
-      ? "Move around to the opposite side, then move backward to descend"
+      ? "Move backward to climb down"
       : "Move forward to climb the ladder";
   }
   if (!canLeave(s)) return s.index === 0 ? "Door locked. Find the key in the vent first" : getLevel(s.index).task;
@@ -572,9 +592,8 @@ export function movement(c: Controls) {
 }
 function stepSelf(s: Session, c: Controls, h: number) {
   const atVentHeight = s.body.y >= VENT_FLOOR - .1;
-  const ladderSideZ = MAP_LADDER.z + (atVentHeight ? -.5 : .5);
-  const ladderDistance = Math.hypot(s.body.x - MAP_LADDER.x, s.body.z - ladderSideZ);
-  if (!s.climbing && s.index === 0 && s.repaired && s.body.grounded && ladderDistance < .9) {
+  const ladderDistance = Math.hypot(s.body.x - MAP_LADDER.x, s.body.z - MAP_LADDER.z);
+  if (!s.climbing && s.index === 0 && s.repaired && s.body.grounded && ladderDistance < 1.1) {
     const direction = atVentHeight
       ? c.forward < -.1 ? "down" : null
       : c.forward > .1 ? "up" : null;
@@ -645,7 +664,10 @@ function stepSelf(s: Session, c: Controls, h: number) {
   }
   if (s.index === 7 && s.body.z >= 35.5) s.complete = true;
   {
-    const d = c.crouch && s.body.y < .5 ? s.desks.findIndex((k) => Math.abs(k.x - s.body.x) < 1.15 && Math.abs(k.z - s.body.z) < .65) : -1;
+    const d = c.crouch && s.body.y < .5 ? s.desks.findIndex((k) => {
+      const local = deskWorldToLocal(k, s.body.x, s.body.z);
+      return Math.abs(local.x) < 1.15 && Math.abs(local.z) < .65;
+    }) : -1;
     s.hide = d >= 0 ? `desk:${d}` : null;
   }
   Object.assign(s.me, { x: s.body.x, y: s.body.y, z: s.body.z, yaw: c.yaw, hide: s.hide, moving: Math.hypot(m.x, m.z) > .1, sprint: c.sprint && !c.crouch, crouch: c.crouch });
@@ -655,11 +677,16 @@ export function freeFromDrawers(s: Session) {
   if (s.hide) return;
   const b = s.body, height = s.me.crouch ? .95 : PLAYER_H, blocked = (x: number, z: number) => s.vox.collisionAt ? s.vox.collisionAt(x, b.y, z) : voxelCollision(s.vox, x, b.y, z);
   s.desks.forEach((d, i) => {
-    if (!s.opened.includes(`drawer-${i}`) || !drawerParts(true).some(part => overlapsFurniture(b.x, b.y, b.z, d.x, d.z, part, height))) return;
-    const gap = PLAYER_R + .01, cx = d.x + DRAWER_X;
-    const spots: [number, number][] = ([[b.x, d.z + 1.03 + gap], [cx - .325 - gap, b.z], [cx + .325 + gap, b.z], [cx, d.z + 1.03 + gap]] as [number, number][])
-      .filter(([x, z]) => !blocked(x, z)).sort((p, q) => Math.hypot(p[0] - b.x, p[1] - b.z) - Math.hypot(q[0] - b.x, q[1] - b.z));
-    const spot = spots[0]; if (spot) { b.x = spot[0]; b.z = spot[1]; b.vx = b.vz = 0; }
+    if (!s.opened.includes(`drawer-${i}`) || !drawerParts(true).some(part => overlapsFurniture(b.x, b.y, b.z, d.x, d.z, placeFurniturePart(d, part), height))) return;
+    const gap = PLAYER_R + .01, local = deskWorldToLocal(d, b.x, b.z);
+    const localSpots: [number, number][] = [
+      [local.x, 1.03 + gap], [DRAWER_X - .325 - gap, local.z],
+      [DRAWER_X + .325 + gap, local.z], [DRAWER_X, 1.03 + gap],
+    ];
+    const spots = localSpots.map(([x, z]) => deskLocalToWorld(d, x, z))
+      .filter(({ x, z }) => !blocked(x, z))
+      .sort((a, q) => Math.hypot(a.x - b.x, a.z - b.z) - Math.hypot(q.x - b.x, q.z - b.z));
+    const spot = spots[0]; if (spot) { b.x = spot.x; b.z = spot.z; b.vx = b.vz = 0; }
   });
 }
 export function stepSession(s: Session, c: Controls, dt: number) {
