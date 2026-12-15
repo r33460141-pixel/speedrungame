@@ -42,7 +42,7 @@ export interface Spot { x: number; z: number }
 export interface Player { id: string; name: string; x: number; y: number; z: number; yaw: number; alive: boolean; hide: string | null; moving: boolean; sprint: boolean; crouch: boolean }
 export interface Monster {
   x: number; z: number; yaw: number; active: boolean; state: "wander" | "hunt" | "peek" | "stun" | "investigate"; timer: number; tx: number; tz: number;
-  memory: number; victim: string | null; passed: string[]; cycle: number; distracted: boolean;
+  memory: number; victim: string | null; passed: string[]; cycle: number; distracted: boolean; provokedBy: string | null;
   clarkHits: number; crouched: boolean;
 }
 export type Loot = "gun" | "ammo";
@@ -127,7 +127,7 @@ export function createSession(index = 0, seed = 1, timeLimit = DEFAULT_TIME_LIMI
   const mx = index === 7 ? 18 : 29, mz = index === 7 ? 1.5 : 28;
   const session: Session = { index, seed, elapsed: 0, timeLimit, collected: [], rungsPlaced: 0, repaired: false, climbed: false, dead: false, complete: false, failed: false,
     body, props, vox: v,
-    monster: { x: mx, z: mz, yaw: 0, active: run, state: run ? "hunt" : "wander", timer: 0, tx: mx, tz: mz, memory: 0, victim: null, passed: [], cycle: -1, distracted: false, clarkHits: 0, crouched: false },
+    monster: { x: mx, z: mz, yaw: 0, active: run, state: run ? "hunt" : "wander", timer: 0, tx: mx, tz: mz, memory: 0, victim: null, passed: [], cycle: -1, distracted: false, provokedBy: null, clarkHits: 0, crouched: false },
     host: true, me: { id: "local", name: "You", x: body.x, y: 0, z: body.z, yaw: Math.PI, alive: true, hide: null, moving: false, sprint: false, crouch: false },
     others: [], kills: [], hide: null,
     lockers: [], desks: spots(([[13, 6], [31, 25], [21, 12], [8, 33]] as const)),
@@ -193,7 +193,7 @@ export function objectiveCount(s: Session) { return s.collected.filter((id) => i
 export function rungCount(s: Session) { return s.collected.filter((id) => id.startsWith("rung-")).length; }
 export function nextObjective(s: Session) {
   if (s.index === 0) {
-    if (!s.repaired) return rungCount(s) < 3 ? `Find ladder rungs · ${rungCount(s)}/3` : "Repair the ladder";
+    if (!s.repaired) return `${rungCount(s) > s.rungsPlaced ? "Place" : "Find"} ladder rungs · ${s.rungsPlaced}/3`;
     if (s.climbing?.direction === "up") return "Climb up to the vent";
     if (s.climbing?.direction === "down") return "Climb down to the lobby";
     if (s.body.y >= VENT_FLOOR - .1) return objectiveCount(s) ? "Climb down the ladder" : "Find the key in the vent";
@@ -248,14 +248,9 @@ export function interact(s: Session): string {
       if (rungCount(s) <= s.rungsPlaced) return s.rungsPlaced ? "Find another ladder rung first" : "Find a ladder rung first";
       s.rungsPlaced++;
       s.repaired = s.rungsPlaced === 3;
-      return s.repaired ? "Ladder repaired. Use it again to climb" : `Ladder rung placed · ${s.rungsPlaced}/3`;
+      return s.repaired ? "Ladder repaired. Move forward to climb" : `Ladder rung placed · ${s.rungsPlaced}/3`;
     }
-    if (s.climbing) return "Keep climbing the ladder";
-    s.climbing = {
-      direction: s.body.y >= VENT_FLOOR - .1 ? "down" : "up",
-      elapsed: 0, startX: s.body.x, startY: s.body.y, startZ: s.body.z,
-    };
-    return s.climbing.direction === "up" ? "Climbing up the ladder" : "Climbing down the ladder";
+    return s.body.y >= VENT_FLOOR - .1 ? "Move backward to descend the ladder" : "Move forward to climb the ladder";
   }
   if (!canLeave(s)) return s.index === 0 ? "Door locked. Find the key in the vent first" : getLevel(s.index).task;
   s.complete = true;
@@ -312,7 +307,7 @@ function explodeFirework(s: Session, p: FireworkProjectile) {
     ? { x: p.x, z: p.z, owner: p.owner, expiresAt: s.elapsed + 8 }
     : null;
   if (m.active) {
-    if (monsterDistance <= FIREWORK_BLAST_RADIUS) stunMonster(s, FIREWORK_STUN_SECONDS);
+    if (monsterDistance <= FIREWORK_BLAST_RADIUS) stunMonster(s, FIREWORK_STUN_SECONDS, p.owner);
     else if (m.state !== "stun") m.state = "hunt";
   }
   s.events.push({ type: "firework-exploded", id: p.id, x: p.x, y: p.y, z: p.z });
@@ -371,19 +366,20 @@ export function shoot(s: Session, yaw: number, pitch: number): { fired: boolean;
   }
   return playerId ? { fired: true, hit: false, playerId } : { fired: true, hit: monsterHit };
 }
-export function stunMonster(s: Session, seconds: number) {
+export function stunMonster(s: Session, seconds: number, provokedBy?: string) {
   const m = s.monster; if (!m.active) return;
   const remaining = m.state === "stun" ? m.timer : 0;
+  if (provokedBy) m.provokedBy = provokedBy;
   m.state = "stun"; m.timer = Math.max(remaining, seconds); m.victim = null;
 }
 // Only confirmed pistol hits count; the host owns this counter for all room members.
-export function hitMonster(s: Session) {
+export function hitMonster(s: Session, attackerId?: string) {
   if (!s.monster.active || s.dead) return;
   if (usesCaptainClark(s)) {
     s.monster.clarkHits = Math.min(5, s.monster.clarkHits + 1);
     s.monster.crouched = s.monster.clarkHits === 5;
   }
-  stunMonster(s, 3);
+  stunMonster(s, 3, attackerId);
 }
 export function makeNoise(s: Session, x: number, z: number, r: number) { s.noises.push({ x, z, r }); }
 
@@ -410,18 +406,27 @@ function route(v: Voxels, sx: number, sz: number, tx: number, tz: number, throug
   let node = end; while (prev[node] !== start) { const parent = prev[node]; if (parent === undefined || parent < 0) return null; node = parent; }
   return { x: node % SIZE, z: Math.floor(node / SIZE) };
 }
-function spawnPoint(s: Session, players: Player[], min: number, max: number, exhaustive = false) {
+function spawnPoint(s: Session, players: Player[], min: number, max: number, exhaustive = false, avoidVisible = false) {
   const SIZE = s.vox.size;
   for (let i = 0; i < 80; i++) {
     const x = 1 + Math.floor(s.rand() * (SIZE - 2)), z = 1 + Math.floor(s.rand() * (SIZE - 2));
     if (s.vox.get(x, 0, z) || s.vox.get(x, 1, z) || !s.vox.get(x, -1, z)) continue;
     const d = players.map((p) => Math.hypot(p.x - x - .5, p.z - z - .5));
-    if (d.every((n) => n >= min) && (!d.length || d.some((n) => n <= max))) return { x: x + .5, z: z + .5 };
+    if (d.every((n) => n >= min) && (!d.length || d.some((n) => n <= max)) &&
+        (!avoidVisible || players.every(p => !sees(s.vox, p.x, p.z, x + .5, z + .5)))) return { x: x + .5, z: z + .5 };
   }
   // A deadline must not depend on lucky random samples. Search valid floor cells.
-  if (exhaustive) for (let z = 1; z < SIZE - 1; z++) for (let x = 1; x < SIZE - 1; x++) {
-    if (s.vox.get(x, 0, z) || s.vox.get(x, 1, z) || !s.vox.get(x, -1, z)) continue;
-    if (players.every(p => Math.hypot(p.x - x - .5, p.z - z - .5) >= min)) return { x: x + .5, z: z + .5 };
+  if (exhaustive) {
+    let visibleFallback: { x: number; z: number; distance: number } | null = null;
+    for (let z = 1; z < SIZE - 1; z++) for (let x = 1; x < SIZE - 1; x++) {
+      if (s.vox.get(x, 0, z) || s.vox.get(x, 1, z) || !s.vox.get(x, -1, z)) continue;
+      const d = players.map(p => Math.hypot(p.x - x - .5, p.z - z - .5));
+      if (!d.every(n => n >= min)) continue;
+      if (!avoidVisible || players.every(p => !sees(s.vox, p.x, p.z, x + .5, z + .5))) return { x: x + .5, z: z + .5 };
+      const nearest = d.length ? Math.min(...d) : Infinity;
+      if (!visibleFallback || nearest > visibleFallback.distance) visibleFallback = { x: x + .5, z: z + .5, distance: nearest };
+    }
+    if (visibleFallback) return { x: visibleFallback.x, z: visibleFallback.z };
   }
   return null;
 }
@@ -432,7 +437,7 @@ function kill(s: Session, p: Player) {
 }
 // The character: only the host runs this. A desk is a 75% roll.
 export function stepWorld(s: Session, players: Player[], h: number) {
-  const m = s.monster, run = s.index === 7, phase = phaseAt(s.elapsed, s.timeLimit), light = lightState(s.elapsed, s.timeLimit);
+  const m = s.monster, phase = phaseAt(s.elapsed, s.timeLimit), light = lightState(s.elapsed, s.timeLimit);
   for (const p of players) if (s.kills.includes(p.id)) p.alive = false;
   const alive = players.filter((p) => p.alive);
   if (!alive.length) { if (players.length) s.failed = true; return; }
@@ -455,11 +460,18 @@ export function stepWorld(s: Session, players: Player[], h: number) {
   }
   if (!m.active) {
     // Earlier arrivals require darkness; Clark must be present by phase three.
-    const deadline = phase >= 3 && usesCaptainClark(s);
+    const captain = usesCaptainClark(s), deadline = phase >= 3 && captain;
     if (phase < 1 || (!deadline && light !== "dark")) return;
-    const at = spawnPoint(s, alive, 12, 99, deadline); if (!at) return;
+    const at = spawnPoint(s, alive, captain ? 20 : 12, 99, captain, captain)
+      ?? (captain ? spawnPoint(s, alive, 14, 99, true, true) : null);
+    if (!at) return;
     m.x = at.x; m.z = at.z;
-    if (!m.distracted) { m.tx = at.x; m.tz = at.z; }
+    if (!m.distracted) {
+      const target = alive.reduce<Player | null>((nearest, p) =>
+        !nearest || Math.hypot(p.x - m.x, p.z - m.z) < Math.hypot(nearest.x - m.x, nearest.z - m.z) ? p : nearest, null);
+      m.tx = target?.x ?? at.x; m.tz = target?.z ?? at.z;
+      m.state = target ? "hunt" : "wander"; m.memory = target ? phase >= 3 ? 10 : phase === 2 ? 8 : 6 : 0;
+    }
     else m.state = "hunt";
     m.active = true; s.events.push({ type: "spawn" });
   }
@@ -476,17 +488,15 @@ export function stepWorld(s: Session, players: Player[], h: number) {
     }
     m.state = "hunt"; m.victim = null; if (v) { m.tx = v.x; m.tz = v.z; m.memory = 6; }
   }
-  const boost = phase >= 3 ? 1.4 : 1;
-  let best: Player | null = null, bd = Infinity;
+  const provoker = m.provokedBy ? alive.find(p => p.id === m.provokedBy) ?? null : null;
+  if (m.provokedBy && !provoker) m.provokedBy = null;
+  let closest: Player | null = null, closestDistance = Infinity;
   for (const p of alive) {
-    if (m.passed.includes(p.id)) continue;
-    const d = dist(p), desk = !!p.hide;
-    const hear = p.moving && !p.crouch ? (p.sprint ? 16 : 9) * boost : 0, smell = phase >= 2 ? 11 * boost : 0;
-    const seen = phase >= 4 && !desk && d < 26 && sees(s.vox, m.x, m.z, p.x, p.z);
-    if ((run || phase >= 5 || d < hear || d < smell || seen) && d < bd) { best = p; bd = d; }
+    const distance = dist(p);
+    if (distance < closestDistance) { closest = p; closestDistance = distance; }
   }
-  const noise = s.noises.find((n) => dist(n) < n.r); s.noises.length = 0;
-  const target = best ?? noise;
+  s.noises.length = 0;
+  const target = provoker ?? closest;
   const followingPitwallFirework = !!s.pitwallTrapTarget && m.distracted;
   let investigating = m.state === "investigate";
   if (investigating) {
@@ -498,7 +508,7 @@ export function stepWorld(s: Session, players: Player[], h: number) {
     if (m.distracted) {
       if (Math.hypot(m.tx - m.x, m.tz - m.z) < .75) { m.state = "investigate"; m.timer = 3; investigating = true; }
       else m.state = "hunt";
-    } else if (target) { m.tx = target.x; m.tz = target.z; m.memory = phase >= 3 ? 10 : 6; m.state = "hunt"; }
+    } else if (target) { m.tx = target.x; m.tz = target.z; m.memory = phase >= 3 ? 10 : phase === 2 ? 8 : 6; m.state = "hunt"; }
     else if (m.state === "hunt") { m.memory -= h; if (m.memory <= 0 || Math.hypot(m.tx - m.x, m.tz - m.z) < .6) { m.state = "wander"; m.timer = 0; } }
   }
   if (!investigating && m.state === "wander") {
@@ -512,7 +522,7 @@ export function stepWorld(s: Session, players: Player[], h: number) {
     if (m.timer <= 0 || Math.hypot(m.tx - m.x, m.tz - m.z) < .6) { const at = spawnPoint(s, [], 0, 99); if (at) { m.tx = at.x; m.tz = at.z; } m.timer = 12; }
   }
   if (!investigating) {
-    const speed = ENTITY_HUNT_SPEED;
+    const speed = ENTITY_HUNT_SPEED * (phase === 2 ? 1.15 : 1);
     const next = route(s.vox, m.x, m.z, m.tx, m.tz, false);
     const gx = next ? next.x + .5 : m.tx, gz = next ? next.z + .5 : m.tz;
     const dx = gx - m.x, dz = gz - m.z, length = Math.hypot(dx, dz);
@@ -551,25 +561,46 @@ export function movement(c: Controls) {
   return { x: -Math.sin(c.yaw) * c.forward + Math.cos(c.yaw) * c.strafe, z: -Math.cos(c.yaw) * c.forward - Math.sin(c.yaw) * c.strafe };
 }
 function stepSelf(s: Session, c: Controls, h: number) {
+  const ladderDistance = Math.hypot(s.body.x - MAP_LADDER.x, s.body.z - (MAP_LADDER.z + .5));
+  if (!s.climbing && s.index === 0 && s.repaired && s.body.grounded && ladderDistance < 1.5) {
+    const direction = s.body.y >= VENT_FLOOR - .1
+      ? c.forward < -.1 ? "down" : null
+      : c.forward > .1 ? "up" : null;
+    if (direction) s.climbing = { direction, elapsed: 0, startX: s.body.x, startY: s.body.y, startZ: s.body.z };
+  }
   if (s.climbing) {
     const climb = s.climbing;
-    if (!playerIsStunned(s)) climb.elapsed = Math.min(LADDER_CLIMB_SECONDS, climb.elapsed + h);
-    const progress = climb.elapsed / LADDER_CLIMB_SECONDS;
-    const endY = climb.direction === "up" ? VENT_FLOOR : 0;
-    const endZ = MAP_LADDER.z + (climb.direction === "up" ? .5 : 1.5);
-    s.body.x = climb.startX + (MAP_LADDER.x - climb.startX) * progress;
-    s.body.y = climb.startY + (endY - climb.startY) * progress;
-    s.body.z = climb.startZ + (endZ - climb.startZ) * progress;
-    s.body.vx = s.body.vy = s.body.vz = 0;
-    s.body.grounded = progress >= 1;
-    s.hide = null;
-    Object.assign(s.me, { x: s.body.x, y: s.body.y, z: s.body.z, yaw: c.yaw, hide: null, moving: progress < 1, sprint: false, crouch: false });
-    if (progress >= 1) {
+    const climbingInput = climb.direction === "up" ? c.forward > .1 : c.forward < -.1;
+    const monsterBelow = s.monster.active && Math.hypot(s.monster.x - MAP_LADDER.x, s.monster.z - MAP_LADDER.z) < 1.5;
+    if (c.jump && monsterBelow && !playerIsStunned(s)) {
+      const awayX = s.body.x - s.monster.x, awayZ = s.body.z - s.monster.z;
+      const awayLength = Math.hypot(awayX, awayZ);
+      s.body.vx = awayLength > .1 ? awayX / awayLength * 3 : -Math.sin(c.yaw) * 3;
+      s.body.vz = awayLength > .1 ? awayZ / awayLength * 3 : -Math.cos(c.yaw) * 3;
+      s.body.vy = BACKROOMS_JUMP_V;
+      s.body.grounded = false;
       s.climbing = null;
-      s.climbed = true;
-      s.body.grounded = true;
+      s.hide = null;
+      c = { ...c, forward: 0, strafe: 0, jump: false, sprint: false, crouch: false };
+    } else {
+      if (!playerIsStunned(s) && climbingInput) climb.elapsed = Math.min(LADDER_CLIMB_SECONDS, climb.elapsed + h);
+      const progress = climb.elapsed / LADDER_CLIMB_SECONDS;
+      const endY = climb.direction === "up" ? VENT_FLOOR : 0;
+      const endZ = MAP_LADDER.z + .5;
+      s.body.x = climb.startX + (MAP_LADDER.x - climb.startX) * progress;
+      s.body.y = climb.startY + (endY - climb.startY) * progress;
+      s.body.z = climb.startZ + (endZ - climb.startZ) * progress;
+      s.body.vx = s.body.vy = s.body.vz = 0;
+      s.body.grounded = progress >= 1;
+      s.hide = null;
+      Object.assign(s.me, { x: s.body.x, y: s.body.y, z: s.body.z, yaw: c.yaw, hide: null, moving: climbingInput && progress < 1, sprint: false, crouch: false });
+      if (progress >= 1) {
+        s.climbing = null;
+        s.climbed = true;
+        s.body.grounded = true;
+      }
+      return;
     }
-    return;
   }
   if (playerIsStunned(s)) {
     s.body.vx = s.body.vz = 0;

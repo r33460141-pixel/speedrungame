@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Expand, Play, RotateCcw, Copy, Check, LogOut } from "lucide-react";
-import { BackroomsCanvas, type Live } from "./Scene";
+import { BackroomsCanvas, type EntitySkin, type Live } from "./Scene";
 import {
   getLevel, applyClaim, applySnapshot, claim, createFirework, createSession, interact, LEVELS, LEVEL_IDS, completionScreen,
   nearby, nearThing, nextObjective, snapshot, stepSession, shouldShowEntity3Jumpscare,
@@ -73,6 +73,11 @@ export function BackroomsGame() {
   const [playerStunned, setPlayerStunned] = useState(false);
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [entitySkin, setEntitySkin] = useState<EntitySkin | null>(null);
+  const [entitySkinError, setEntitySkinError] = useState("");
+  const entitySkinInput = useRef<HTMLInputElement>(null);
+  const entitySkinUrl = useRef<string | null>(null), pendingSkinUrl = useRef<string | null>(null);
+  const skinUploadSequence = useRef(0);
   const [settings, setSettings] = useState(loadBackroomsSettings);
   const settingsRef = useRef(settings); settingsRef.current = settings;
   const [settingsSaveError, setSettingsSaveError] = useState(false);
@@ -471,7 +476,48 @@ export function BackroomsGame() {
     setCopied(success); setMessage(success ? "Room code copied" : `Room code: ${netView.code}`);
     if (success) { gameSound("ui"); setTimeout(() => setCopied(false), 2000); }
   };
+  const uploadEntitySkin = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) { setEntitySkinError("Choose an image or GIF file."); return; }
+    if (file.size > 10 * 1024 * 1024) { setEntitySkinError("Choose an image smaller than 10 MB."); return; }
+    if (pendingSkinUrl.current) URL.revokeObjectURL(pendingSkinUrl.current);
+    const url = URL.createObjectURL(file), sequence = ++skinUploadSequence.current;
+    pendingSkinUrl.current = url;
+    const image = new Image();
+    image.onload = () => {
+      if (sequence !== skinUploadSequence.current) { URL.revokeObjectURL(url); return; }
+      pendingSkinUrl.current = null;
+      if (entitySkinUrl.current) URL.revokeObjectURL(entitySkinUrl.current);
+      entitySkinUrl.current = url;
+      setEntitySkin({ url, animated: file.type === "image/gif" });
+      setEntitySkinError("");
+    };
+    image.onerror = () => {
+      if (pendingSkinUrl.current === url) pendingSkinUrl.current = null;
+      URL.revokeObjectURL(url);
+      if (sequence === skinUploadSequence.current) setEntitySkinError("That image could not be opened.");
+    };
+    image.src = url;
+  };
+  const clearEntitySkin = () => {
+    skinUploadSequence.current++;
+    if (pendingSkinUrl.current) URL.revokeObjectURL(pendingSkinUrl.current);
+    if (entitySkinUrl.current) URL.revokeObjectURL(entitySkinUrl.current);
+    pendingSkinUrl.current = entitySkinUrl.current = null;
+    setEntitySkin(null);
+    setEntitySkinError("");
+  };
   const leaveForHome = () => { roomRef.current?.leave(); };
+
+  useEffect(() => {
+    return () => {
+      skinUploadSequence.current++;
+      if (pendingSkinUrl.current) URL.revokeObjectURL(pendingSkinUrl.current);
+      if (entitySkinUrl.current) URL.revokeObjectURL(entitySkinUrl.current);
+    };
+  }, []);
 
   useEffect(() => {
     const image = new Image();
@@ -480,7 +526,7 @@ export function BackroomsGame() {
   }, []);
 
   return <div ref={root} className="backrooms fixed inset-0 overflow-hidden bg-hud text-foreground">
-    <BackroomsCanvas live={live.current} revision={revision} onInteraction={use} onEnd={end} />
+    <BackroomsCanvas live={live.current} revision={revision} entitySkin={entitySkin} onInteraction={use} onEnd={end} />
     {playerStunned && <div data-player-stunned="true" className="pointer-events-none absolute inset-0 z-40 bg-destructive/40">
       <p role="status" className="absolute inset-x-0 top-[38%] text-center font-mono text-2xl text-foreground">STUNNED · 5 SECONDS</p>
     </div>}
@@ -543,16 +589,26 @@ export function BackroomsGame() {
               <p><strong className="text-foreground">Controls:</strong> Move with your configured keys (WASD by default; arrow keys also work), look with the mouse, and use Controls &amp; sensitivity to change your keybinds or mouse sensitivity. Press {backroomsKeyName(settings.binds.interact)} near an item or mechanism to use it; press {backroomsKeyName(settings.binds.inventory)} for inventory; Escape pauses.</p>
               <p><strong className="text-foreground">Fireworks:</strong> Pick one up from a desk or drawer, select it in your hotbar, then press {backroomsKeyName(settings.binds.punch)} to throw it. The blast stuns nearby players and the horror character for five seconds, distracts the character, and briefly lights the room when it is dark.</p>
               <p><strong className="text-foreground">Your objective:</strong> {s.index === 0
-                ? `Find the ladder rungs and use ${backroomsKeyName(settings.binds.interact)} at the ladder to place them one at a time. Once all 3 are in place, use it again to climb up to the vent. Find the key there, then use the ladder to climb back down and unlock the door beyond the pitfalls.`
+                ? `Find the ladder rungs and use ${backroomsKeyName(settings.binds.interact)} at the ladder to place them one at a time. Once all 3 are in place, hold ${backroomsKeyName(settings.binds.forward)} to climb up and ${backroomsKeyName(settings.binds.back)} to descend from the same side. Find the key in the vent, then unlock the door beyond the pitfalls.`
                 : s.index === 7
                   ? "Run straight for the exit. The hunt is already underway, so keep moving and avoid obstacles."
                   : `Find the ${level.required} ${level.item.toLowerCase()}s, then reach and open the exit.`}</p>
               {s.index === 0 && <p><strong className="text-foreground">Optional advancement:</strong> In the pitfall area before the exit, throw a firework through a pit hole and lure the horror character into it to earn {PITWALL_TRAP_BONUS_POINTS} bonus points on the leaderboard.</p>}
-              <p><strong className="text-foreground">Stay alive:</strong> Watch the phase and timer at the top of the screen—the hunt gets more dangerous as time runs out. Crouch to move quietly and improve your chance of being missed. On touch devices, use the on-screen movement, Jump and Use buttons.</p>
+              <p><strong className="text-foreground">Stay alive:</strong> The horror character always chases the nearest living player. After a firework stun, it pursues the thrower. Hiding at a desk gives you a 75% chance to be missed. Watch the timer as the hunt gets more dangerous. On touch devices, use the on-screen movement, Jump and Use buttons.</p>
             </div>
           </div>
           }
           {settingsOpen && <BackroomsSettingsPanel settings={settings} saveError={settingsSaveError} onChange={updateSettings} />}
+          {s.index === 0 && <section aria-label="Entity 3 appearance" className="br-ui-card mt-3 p-3 font-mono">
+            <h2 className="text-lg text-primary">Entity 3 appearance</h2>
+            <p className="mt-1 text-sm text-muted-foreground">Upload an image or GIF as its skin. This is only visible to you and resets when you refresh.</p>
+            <input ref={entitySkinInput} type="file" accept="image/*" aria-label="Choose an image or GIF for Entity 3" className="sr-only" onChange={uploadEntitySkin} />
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button type="button" variant="outline" onClick={() => entitySkinInput.current?.click()}>{entitySkin ? "Change image/GIF" : "Upload image/GIF"}</Button>
+              {entitySkin && <Button type="button" variant="outline" onClick={clearEntitySkin}>Restore default</Button>}
+            </div>
+            {entitySkinError && <p role="alert" className="mt-2 text-sm text-destructive">{entitySkinError}</p>}
+          </section>}
         </>}
         {screen === "dead" && <p className="mt-3 font-mono text-xl">{networked && !isHost ? "The host can restart the level. Watch the room or leave while you wait." : "Keep moving when the lights fail. Sprint between corridors and plan your escape route."}</p>}
         {screen === "timeout" && <p className="mt-3 font-mono text-xl">{networked && !isHost ? "The time limit expired. Wait for the host to restart or leave the room." : "The time limit expired before you escaped. Review your run and try a different route."}</p>}

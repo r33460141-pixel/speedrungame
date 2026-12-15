@@ -35,8 +35,49 @@ function FallbackCharacter({ monster = false }: { monster?: boolean }) {
   </mesh>;
 }
 
-function MonsterModel({ url }: { url: string }) {
+export interface EntitySkin { url: string; animated: boolean }
+function drawEntitySkin(context: CanvasRenderingContext2D, image: HTMLImageElement) {
+  const size = 512, scale = Math.max(size / image.naturalWidth, size / image.naturalHeight);
+  const width = image.naturalWidth * scale, height = image.naturalHeight * scale;
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, size, size);
+  context.drawImage(image, (size - width) / 2, (size - height) / 2, width, height);
+}
+
+function MonsterModel({ url, skin }: { url: string; skin: EntitySkin | null }) {
   const { scene, animations } = useGLTF(url);
+  const lastAnimatedFrame = useRef(0);
+  const image = useMemo(() => {
+    if (!skin) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 512;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Could not create an Entity 3 image canvas.");
+    const source = new Image(), texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.flipY = false;
+    return { context, source, texture };
+  }, [skin?.url]);
+  useEffect(() => {
+    if (!image || !skin) return;
+    const loaded = () => { drawEntitySkin(image.context, image.source); image.texture.needsUpdate = true; };
+    const failed = () => console.error("Could not load the uploaded Entity 3 image.");
+    image.source.addEventListener("load", loaded);
+    image.source.addEventListener("error", failed);
+    image.source.src = skin.url;
+    return () => {
+      image.source.removeEventListener("load", loaded);
+      image.source.removeEventListener("error", failed);
+      image.texture.dispose();
+    };
+  }, [image, skin?.url]);
+  useFrame(({ clock }) => {
+    if (!skin?.animated || !image || !image.source.complete || !image.source.naturalWidth) return;
+    if (clock.elapsedTime - lastAnimatedFrame.current < 1 / 24) return;
+    lastAnimatedFrame.current = clock.elapsedTime;
+    drawEntitySkin(image.context, image.source);
+    image.texture.needsUpdate = true;
+  });
   const clone = useMemo(() => {
     const c = SkeletonUtils.clone(scene) as THREE.Group;
     const box = new THREE.Box3().setFromObject(c), size = box.getSize(new THREE.Vector3());
@@ -48,12 +89,13 @@ function MonsterModel({ url }: { url: string }) {
       o.castShadow = true;
       if (url === entityModel.url && o.material instanceof THREE.MeshStandardMaterial) {
         const material = o.material.clone();
+        if (image) { material.map = image.texture; material.needsUpdate = true; }
         if (material.name === "material_0") { material.emissive.copy(colorToken("light")); material.emissiveMap = material.map; material.emissiveIntensity = .85; }
         o.material = material;
       }
     });
     return c;
-  }, [scene]);
+  }, [scene, image?.texture]);
   const { actions, names } = useAnimations(animations, clone);
   useEffect(() => {
     const clip = names.includes("run") ? "run" : names[0], action = clip ? actions[clip] : undefined;
@@ -103,9 +145,9 @@ function RemotePlayer({ player }: { player: Player }) {
 
 function KeyShape({ mats }: { mats: Materials }) {
   return <group rotation-x={-Math.PI / 2}>
-    <mesh material={mats.key}><torusGeometry args={[.12, .035, 8, 16]} /></mesh>
-    <Box at={[.22, 0, 0]} size={[.28, .05, .045]} material={mats.key} />
-    <Box at={[.33, -.06, 0]} size={[.045, .12, .045]} material={mats.key} />
+    <mesh material={mats.key}><torusGeometry args={[.16, .045, 8, 16]} /></mesh>
+    <Box at={[.29, 0, 0]} size={[.38, .06, .055]} material={mats.key} />
+    <Box at={[.4, -.07, 0]} size={[.055, .15, .055]} material={mats.key} />
   </group>;
 }
 // Nine rung slots: three are gone until the found rungs are fitted, two stay chipped for good.
@@ -143,15 +185,18 @@ function Ladder({ repaired, rungsPlaced, mats }: { repaired: boolean; rungsPlace
 // Interactions re-render in place: remounting would rebuild every prop model and blank it for a frame.
 function Props({ s, mats }: { s: Session; mats: Materials }) {
   const level = getLevel(s.index);
+  const ventLength = VENT_END.z - MAP_LADDER.z + 1;
+  const ventEndOffset = ventLength / 2 + .1;
+  const ventLightCount = Math.ceil(ventLength / 2.5);
   return <group>
     {s.index === 0 && <>
       <group position={[MAP_LADDER.x, VENT_FLOOR, (MAP_LADDER.z + VENT_END.z + 1) / 2]}>
-        <Box at={[0, -.1, 0]} size={[2.6, .2, 9]} material={mats.metal} />
-        {[-1, 1].map((side) => <Box key={side} at={[side * 1.2, 1.1, 0]} size={[.2, 2.2, 9]} material={mats.metal} />)}
-        <Box at={[0, 2.28, 0]} size={[2.6, .15, 9]} material={mats.metal} />
-        <Box at={[0, 1.1, 4.6]} size={[2.6, 2.2, .2]} material={mats.metal} />
-        <Box at={[0, 1.1, -4.6]} size={[2.6, 2.2, .2]} material={mats.metal} />
-        {[0, 2, 4, 6].map((z) => <Box key={z} at={[0, 2.16, z - 3]} size={[2, .03, .15]} material={mats.light} />)}
+        <Box at={[0, -.1, 0]} size={[2.6, .2, ventLength]} material={mats.metal} />
+        {[-1, 1].map((side) => <Box key={side} at={[side * 1.2, 1.1, 0]} size={[.2, 2.2, ventLength]} material={mats.metal} />)}
+        <Box at={[0, 2.28, 0]} size={[2.6, .15, ventLength]} material={mats.metal} />
+        <Box at={[0, 1.1, ventEndOffset]} size={[2.6, 2.2, .2]} material={mats.metal} />
+        <Box at={[0, 1.1, -ventEndOffset]} size={[2.6, 2.2, .2]} material={mats.metal} />
+        {Array.from({ length: ventLightCount }, (_, i) => <Box key={i} at={[0, 2.16, -ventLength / 2 + 1.5 + i * (ventLength - 3) / (ventLightCount - 1)]} size={[2, .03, .15]} material={mats.light} />)}
       </group>
     </>}
     {s.props.filter((p) => visibleProp(s, p)).map((p) => {
@@ -160,7 +205,7 @@ function Props({ s, mats }: { s: Session; mats: Materials }) {
       {p.kind === "objective" && (s.index === 0 ? <>
         <ModelBoundary assetUrl={keyAsset.url} fallback={<KeyShape mats={mats} />}><Suspense fallback={<KeyShape mats={mats} />}><UploadedProp kind="key" /></Suspense></ModelBoundary>
       </> : <><Box at={[0, 0, 0]} size={[.55, .65, .16]} material={mats.metal} /><Box at={[0, .06, .1]} size={[.3, .35, .06]} material={mats.key} /></>)}
-      {p.kind === "rung" && <Box at={[0, 0, 0]} size={[.75, .09, .09]} material={mats.wood} />}
+      {p.kind === "rung" && <Box at={[0, 0, 0]} size={[.75, .09, .09]} material={mats.rung} />}
       {p.kind === "firework" && <group rotation-z={Math.PI / 2}>
         <ModelBoundary assetUrl={fireworkModelUrl} fallback={<FireworkShape rotation={0} />}>
           <Suspense fallback={<FireworkShape rotation={0} />}><FireworkModel size={p.id.startsWith("drawer-loot-") ? .34 : .65} /></Suspense>
@@ -212,10 +257,47 @@ function FireworkEffects({ session }: { session: Session }) {
     }}>
       <FireworkModel size={.42} />
     </group>)}
+    {session.explosions.map(effect => <FireworkBurst key={effect.id} effect={effect} />)}
   </>;
 }
 
-function Scene({ live, revision, onInteraction, onEnd }: { live: Live; revision: number; onInteraction: () => void; onEnd: () => void }) {
+function FireworkBurst({ effect }: { effect: Session["explosions"][number] }) {
+  const burst = useRef<THREE.Group>(null);
+  useFrame(() => {
+    const group = burst.current;
+    if (!group) return;
+    const progress = Math.min(effect.age / .42, 1);
+    group.visible = effect.age < .42;
+    group.scale.setScalar(.25 + progress * .9);
+    group.rotation.y = progress * 1.2;
+    group.traverse(object => {
+      if (!(object instanceof THREE.Mesh)) return;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      for (const material of materials) {
+        if (!(material instanceof THREE.MeshBasicMaterial)) continue;
+        material.opacity = material.name === "impact-core" ? 1 - Math.min(progress * 2, 1) : 1 - progress;
+      }
+    });
+  });
+  return <group ref={burst} position={[effect.x, effect.y + .08, effect.z]} visible={effect.age < .42}>
+    <mesh>
+      <sphereGeometry args={[.12, 8, 6]} />
+      <meshBasicMaterial name="impact-core" color="#fff4b0" transparent depthWrite={false} toneMapped={false} />
+    </mesh>
+    <mesh rotation-x={Math.PI / 2}>
+      <torusGeometry args={[.2, .035, 6, 12]} />
+      <meshBasicMaterial color="#ffad32" transparent depthWrite={false} toneMapped={false} />
+    </mesh>
+    {Array.from({ length: 6 }, (_, i) => <group key={i} rotation-y={i * Math.PI / 3}>
+      <mesh position={[.19, .035, 0]}>
+        <boxGeometry args={[.24, .04, .04]} />
+        <meshBasicMaterial color="#ffd45c" transparent depthWrite={false} toneMapped={false} />
+      </mesh>
+    </group>)}
+  </group>;
+}
+
+function Scene({ live, revision, entitySkin, onInteraction, onEnd }: { live: Live; revision: number; entitySkin: EntitySkin | null; onInteraction: () => void; onEnd: () => void }) {
   const s = live.session, level = getLevel(s.index), mats = useMemo(() => makeMaterials(level.theme), [level.theme]);
   const entity = useRef<THREE.Group>(null), hand = useRef<THREE.Group>(null), lamps = useRef<THREE.Group>(null);
   const ambient = useRef<THREE.AmbientLight>(null), ready = useRef(false), ended = useRef(false), prompt = useRef("");
@@ -267,7 +349,7 @@ function Scene({ live, revision, onInteraction, onEnd }: { live: Live; revision:
       const fall = s.pitwallFallStarted === null ? 0 : Math.min(1, Math.max(0, (s.elapsed - s.pitwallFallStarted) / PITWALL_TRAP_FALL_SECONDS));
       entity.current.visible = s.monster.active;
       entity.current.position.set(s.monster.x, -fall * 2.5, s.monster.z);
-      entity.current.rotation.y = usesCaptainClark(s) || s.monster.state === "investigate" ? s.monster.yaw : Math.PI + Math.atan2(s.body.x - s.monster.x, s.body.z - s.monster.z);
+      entity.current.rotation.y = usesCaptainClark(s) ? s.monster.yaw : Math.PI + s.monster.yaw;
     }
     if (lamps.current) lamps.current.visible = lit;
     if (ambient.current) ambient.current.intensity = lit ? .55 : .1;
@@ -284,7 +366,7 @@ function Scene({ live, revision, onInteraction, onEnd }: { live: Live; revision:
       glReady.current?.setAttribute("data-death-ready", "1");
     }
     const p = nearby(s), thing = nearThing(s);
-    const text = p ? p.kind === "exit" ? s.index === 0 ? "Q · Open exit door" : "Q · Exit" : p.kind === "ladder" ? s.repaired ? s.body.y >= VENT_FLOOR - .1 ? "Q · Descend ladder" : "Q · Climb ladder" : rungCount(s) > s.rungsPlaced ? `Q · Place rung ${s.rungsPlaced + 1}/3` : `Q · Find rungs (${s.rungsPlaced}/3)` : `Q · ${p.kind === "rung" ? "Ladder rung" : p.kind === "firework" ? "Firework" : level.item}` : thing ? s.opened.includes(`drawer-${thing.i}`) ? "Open drawer" : "Q · Open drawer" : "";
+    const text = p ? p.kind === "exit" ? s.index === 0 ? "Q · Open exit door" : "Q · Exit" : p.kind === "ladder" ? s.repaired ? s.body.y >= VENT_FLOOR - .1 ? "S · Descend ladder" : "W · Climb ladder" : rungCount(s) > s.rungsPlaced ? `Q · Place rung (${s.rungsPlaced}/3)` : `Q · Find rungs (${s.rungsPlaced}/3)` : `Q · ${p.kind === "rung" ? "Ladder rung" : p.kind === "firework" ? "Firework" : level.item}` : thing ? s.opened.includes(`drawer-${thing.i}`) ? "Open drawer" : "Q · Open drawer" : "";
     if (text !== prompt.current) { prompt.current = text; const el = document.getElementById("backrooms-prompt"); if (el) el.textContent = text; }
   });
   const clark = usesCaptainClark(s);
@@ -305,7 +387,7 @@ function Scene({ live, revision, onInteraction, onEnd }: { live: Live; revision:
     <NearbyLights session={s} alarm={level.theme === "run"} />
     <group ref={entity} visible={false}>
       <ModelBoundary assetUrl={clark ? clarkRunningAsset.url : entityModel.url} fallback={<FallbackCharacter monster />}>
-      {clark ? <Suspense fallback={null}><AnimatedCharacter monster={s.monster} /></Suspense> : <Suspense fallback={null}><MonsterModel url={entityModel.url} /></Suspense>}
+      {clark ? <Suspense fallback={null}><AnimatedCharacter monster={s.monster} /></Suspense> : <Suspense fallback={null}><MonsterModel url={entityModel.url} skin={s.index === 0 ? entitySkin : null} /></Suspense>}
       </ModelBoundary>
     </group>
     <group ref={hand}>
@@ -313,7 +395,7 @@ function Scene({ live, revision, onInteraction, onEnd }: { live: Live; revision:
     </group>
   </>;
 }
-export function BackroomsCanvas(props: { live: Live; revision: number; onInteraction: () => void; onEnd: () => void }) {
+export function BackroomsCanvas(props: { live: Live; revision: number; entitySkin: EntitySkin | null; onInteraction: () => void; onEnd: () => void }) {
   // Fetch models that only appear mid-run while the briefing is still on screen.
   useEffect(() => {
     for (const url of [fistsAsset.url, keyAsset.url, fireworkModelUrl]) useGLTF.preload(url);

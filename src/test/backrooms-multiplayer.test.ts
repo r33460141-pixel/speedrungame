@@ -27,7 +27,7 @@ describe("Backrooms shared rooms", () => {
     const host = createSession(0, 123), guest = createSession(0, 123);
     guest.host = false;
     host.collected.push("item-0"); host.opened.push("drawer-2"); host.rungsPlaced = 1;
-    host.monster.active = true; host.monster.x = 12; host.monster.z = 14; host.monster.distracted = true;
+    host.monster.active = true; host.monster.x = 12; host.monster.z = 14; host.monster.distracted = true; host.monster.provokedBy = "player-2";
     host.inv.fireworks = 2;
     expect(applySnapshot(guest, snapshot(host))).toBe(true);
     expect(guest.collected).toContain("item-0");
@@ -35,6 +35,7 @@ describe("Backrooms shared rooms", () => {
     expect(guest.goal).toEqual({ x: 12, z: 14 });
     expect(guest.monster.active).toBe(true);
     expect(guest.monster.distracted).toBe(true);
+    expect(guest.monster.provokedBy).toBe("player-2");
     expect(guest.inv.fireworks).toBe(2);
     expect(guest.rungsPlaced).toBe(1);
     expect(guest.repaired).toBe(false);

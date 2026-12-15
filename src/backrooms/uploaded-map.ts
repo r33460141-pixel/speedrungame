@@ -5,8 +5,8 @@ export const mapPoint = (x: number, z: number) => ({ x: x * MAP_TRANSFORM.scale 
 export const MAP_START = { x: 48, z: 230 };
 export const MAP_LADDER = { x: 48, z: 80 };
 export const VENT_FLOOR = MAP_CEILING + .4;
-export const VENT_END = { x: MAP_LADDER.x, z: MAP_LADDER.z + 8 };
-export const MAP_KEY_SPOTS = [{ x: MAP_LADDER.x, z: MAP_LADDER.z + 4 }] as const;
+export const VENT_END = { x: MAP_LADDER.x, z: MAP_LADDER.z + 16 };
+export const MAP_KEY_SPOTS = [{ x: MAP_LADDER.x, z: VENT_END.z - 1.5 }] as const;
 // Supplied door and frame at the far side of the pitfall corridor.
 export const MAP_EXIT = { x: 48.1, z: 36.9 };
 const PITWALL_BOUNDS = {

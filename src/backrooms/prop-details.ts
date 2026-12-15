@@ -1,5 +1,5 @@
 // Presentation dimensions in metres; furniture collision remains unchanged.
-export const KEY_LENGTH = .13;
+export const KEY_LENGTH = .2;
 // Magazines lie on their side, on the ground and in inventory artwork alike.
 export const AMMO_TILT = Math.PI / 2;
 export const LOCKER_SLIT_HEIGHTS = [1.45, 1.55, 1.65] as const;

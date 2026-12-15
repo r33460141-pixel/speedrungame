@@ -74,6 +74,7 @@ describe("Backrooms physical inventory", () => {
         expect(s.monster.state).toBe("stun");
         expect(s.monster.timer).toBe(FIREWORK_STUN_SECONDS);
         expect(s.monster.distracted).toBe(true);
+        expect(s.events.some(event => event.type === "firework-exploded")).toBe(true);
         expect(s.events).toContainEqual({ type: "player-stunned", id: "other", shooter: s.me.id });
         expect(s.events.some(event => event.type === "player-stunned" && event.id === s.me.id)).toBe(false);
     });

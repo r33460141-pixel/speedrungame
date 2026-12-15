@@ -36,6 +36,7 @@ const monsterSchema = z.object({
   victim: z.string().max(24).nullable(), passed: z.array(z.string().max(24)).max(16),
   cycle: z.number().min(-1).max(100000),
   distracted: z.boolean().default(false),
+  provokedBy: z.string().min(1).max(24).nullable().default(null),
   clarkHits: z.number().int().min(0).max(5).default(0), crouched: z.boolean().default(false),
 });
 const fireworkProjectileSchema = z.object({
