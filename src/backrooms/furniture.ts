@@ -4,6 +4,8 @@ export const DESK_TOP = 1.175;
 export const DRAWER_Y = .76;
 export const DRAWER_X = -.75;
 export const DRAWER_TRAVEL = .55;
+const DESK_WALL_CLEARANCE = .2;
+const DESK_WALL_CHECK_DEPTH = .2;
 export interface DeskPosition { x: number; z: number; rotation: 0 | 1 | 2 | 3 }
 export type WallArea = readonly [number, number, number, number];
 export interface DeskKeepout { x: number; z: number; radius: number }
@@ -50,8 +52,11 @@ function isWall(v: Voxels, x: number, z: number, wallAreas: readonly WallArea[])
 export function deskWallContact(v: Voxels, desk: DeskPosition, wallAreas: readonly WallArea[] = []) {
   return [-1, -.5, 0, .5, 1].every(x => {
     const edge = deskLocalToWorld(desk, x, -.65);
-    const behind = deskLocalToWorld(desk, x, -.8);
-    return isWall(v, behind.x, behind.z, wallAreas) && !isWall(v, edge.x, edge.z, wallAreas);
+    const gap = deskLocalToWorld(desk, x, -.65 - DESK_WALL_CLEARANCE);
+    const behind = deskLocalToWorld(desk, x, -.65 - DESK_WALL_CLEARANCE - DESK_WALL_CHECK_DEPTH);
+    return !isWall(v, edge.x, edge.z, wallAreas) &&
+      !isWall(v, gap.x, gap.z, wallAreas) &&
+      isWall(v, behind.x, behind.z, wallAreas);
   });
 }
 export function deskOpenSideClear(v: Voxels, desk: DeskPosition, wallAreas: readonly WallArea[] = []) {

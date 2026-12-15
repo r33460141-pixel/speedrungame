@@ -13,7 +13,6 @@ import clarkRunningAsset from "@/assets/models/supplied-clark.glb.asset.json";
 import playerAsset from "@/assets/models/supplied-player.usdz.asset.json";
 import mapAsset from "@/assets/models/supplied-lobby.glb.asset.json";
 import fistsAsset from "@/assets/models/supplied-fists.glb.asset.json";
-import exitSignUrl from "@/assets/models/exit_sign.glb?url";
 import { AnimatedCharacter } from "./AnimatedCharacter";
 import { HazmatAvatar, ImportedMap } from "./UploadedModels";
 import { Viewmodel } from "./Viewmodel";
@@ -144,56 +143,26 @@ function KeyShape({ mats }: { mats: Materials }) {
     <Box at={[.4, -.07, 0]} size={[.055, .15, .055]} material={mats.key} />
   </group>;
 }
-function ExitSignModel({ session }: { session: Session }) {
-  const { scene } = useGLTF(exitSignUrl);
-  const glow = useRef<THREE.PointLight>(null), lastLit = useRef<boolean | null>(null);
-  const model = useMemo(() => {
-    const clone = scene.clone(true), emissiveMaterials: THREE.MeshStandardMaterial[] = [];
-    clone.traverse(object => {
-      if (!(object instanceof THREE.Mesh)) return;
-      const makeEmissive = (source: THREE.Material) => {
-        const material = source.clone();
-        if (material instanceof THREE.MeshStandardMaterial) {
-          material.emissive.copy(material.color);
-          material.emissiveMap = material.map;
-          material.emissiveIntensity = .35;
-          emissiveMaterials.push(material);
-        }
-        return material;
-      };
-      object.material = Array.isArray(object.material)
-        ? object.material.map(makeEmissive)
-        : makeEmissive(object.material);
-      object.castShadow = true;
-      object.receiveShadow = true;
-    });
-    clone.updateMatrixWorld(true);
-    const bounds = new THREE.Box3().setFromObject(clone);
-    const size = bounds.getSize(new THREE.Vector3()), center = bounds.getCenter(new THREE.Vector3());
-    const scale = 1.25 / Math.max(size.x, size.y, size.z, .001);
-    const holder = new THREE.Group();
-    holder.add(clone);
-    holder.scale.setScalar(scale);
-    holder.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
-    return { holder, emissiveMaterials };
-  }, [scene]);
-  useFrame(() => {
-    const lit = lightsLit(lightState(session.elapsed, session.timeLimit), session.elapsed);
-    if (lit === lastLit.current) return;
-    lastLit.current = lit;
-    for (const material of model.emissiveMaterials) material.emissiveIntensity = lit ? .35 : 1.8;
-    if (glow.current) glow.current.intensity = lit ? .35 : 2.5;
-  });
-  return <>
-    <primitive object={model.holder} dispose={null} />
-    <pointLight ref={glow} position={[0, 0, .2]} color="#8cffae" intensity={.35} distance={3.5} decay={2} />
-  </>;
-}
-function ExitSignFallback() {
-  return <group>
-    <mesh><boxGeometry args={[1.25, .34, .06]} /><meshBasicMaterial color="#087d36" /></mesh>
-    <mesh position={[0, 0, .035]}><boxGeometry args={[.82, .18, .012]} /><meshBasicMaterial color="white" /></mesh>
-  </group>;
+function ExitDoorLabel() {
+  const texture = useMemo(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 512; canvas.height = 192;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Could not create the exit door label.");
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = "#b71c1c";
+    context.font = "bold 112px sans-serif";
+    context.textAlign = "center"; context.textBaseline = "middle";
+    context.fillText("EXIT", canvas.width / 2, canvas.height / 2);
+    const label = new THREE.CanvasTexture(canvas);
+    label.colorSpace = THREE.SRGBColorSpace;
+    return label;
+  }, []);
+  useEffect(() => () => texture.dispose(), [texture]);
+  return <mesh>
+    <planeGeometry args={[.9, .34]} />
+    <meshBasicMaterial map={texture} transparent toneMapped={false} />
+  </mesh>;
 }
 // Nine rung slots: three are gone until the found rungs are fitted, two stay chipped for good.
 const LADDER_SLOTS = ["whole", "notched", "missing", "whole", "missing", "splintered", "whole", "missing", "whole"] as const;
@@ -239,6 +208,11 @@ function Props({ s, mats }: { s: Session; mats: Materials }) {
     { start: dropEnd, end: VENT_END.z + 1 },
   ];
   const ventEndOffset = ventLength / 2 + .1;
+  const ventEntryGapWidth = 1;
+  const ventEntryGapHeight = 1.8;
+  const ventEntrySideWidth = (2.6 - ventEntryGapWidth) / 2;
+  const ventEntrySideX = ventEntryGapWidth / 2 + ventEntrySideWidth / 2;
+  const ventEntryTopHeight = 2.2 - ventEntryGapHeight;
   const ventLightCount = Math.ceil(ventLength / 2.5);
   const ventLights = Array.from({ length: ventLightCount }, (_, i) =>
     -ventLength / 2 + 1.5 + i * (ventLength - 3) / (ventLightCount - 1))
@@ -251,10 +225,17 @@ function Props({ s, mats }: { s: Session; mats: Materials }) {
           return <Box key={`floor-${i}`} at={[0, -.1, (start + end) / 2 - ventCenterZ]} size={[2.6, .2, length]} material={mats.metal} />;
         })}
         {[-1, 1].map(side => <Box key={`drop-side-${side}`} at={[side * (VENT_DROP_HALF_WIDTH + (1.3 - VENT_DROP_HALF_WIDTH) / 2), -.1, VENT_DROP.z - ventCenterZ]} size={[1.3 - VENT_DROP_HALF_WIDTH, .2, VENT_DROP_HALF_DEPTH * 2]} material={mats.metal} />)}
+        {[-1, 1].map(side => <Box key={`drop-shaft-x-${side}`} at={[side * (VENT_DROP_HALF_WIDTH - .06), -VENT_FLOOR / 2, VENT_DROP.z - ventCenterZ]} size={[.12, VENT_FLOOR, VENT_DROP_HALF_DEPTH * 2]} material={mats.metal} />)}
+        {[-1, 1].map(side => <Box key={`drop-shaft-z-${side}`} at={[0, -VENT_FLOOR / 2, VENT_DROP.z - ventCenterZ + side * (VENT_DROP_HALF_DEPTH - .06)]} size={[VENT_DROP_HALF_WIDTH * 2, VENT_FLOOR, .12]} material={mats.metal} />)}
         {[-1, 1].map((side) => <Box key={`vent-wall-${side}`} at={[side * 1.2, 1.1, 0]} size={[.2, 2.2, ventLength]} material={mats.metal} />)}
         <Box at={[0, 2.28, 0]} size={[2.6, .15, ventLength]} material={mats.metal} />
         <Box at={[0, 1.1, ventEndOffset]} size={[2.6, 2.2, .2]} material={mats.metal} />
-        {dropStart > VENT_START.z && <Box at={[0, 1.1, -ventEndOffset]} size={[2.6, 2.2, .2]} material={mats.metal} />}
+        {dropStart > VENT_START.z
+          ? <Box at={[0, 1.1, -ventEndOffset]} size={[2.6, 2.2, .2]} material={mats.metal} />
+          : <>
+            {[-1, 1].map(side => <Box key={`vent-entry-side-${side}`} at={[side * ventEntrySideX, 1.1, -ventEndOffset]} size={[ventEntrySideWidth, 2.2, .2]} material={mats.metal} />)}
+            <Box at={[0, ventEntryGapHeight + ventEntryTopHeight / 2, -ventEndOffset]} size={[2.6, ventEntryTopHeight, .2]} material={mats.metal} />
+          </>}
         {ventLights.map((z, i) => <Box key={i} at={[0, 2.16, z]} size={[2, .03, .15]} material={mats.light} />)}
       </group>
     </>}
@@ -274,10 +255,8 @@ function Props({ s, mats }: { s: Session; mats: Materials }) {
       {p.kind === "exit" && <>
         {s.index !== 0 && <Box at={[0, 1.15, .25]} size={[1.7, 2.3, .18]} material={mats.metal} />}
         <Box at={[0, 2.45, .12]} size={[1.5, .22, .07]} material={s.index === 0 ? mats.ceiling : mats.exit} />
-        <group position={[0, 2.78, .18]}>
-          <ModelBoundary assetUrl={exitSignUrl} fallback={<ExitSignFallback />}>
-            <Suspense fallback={<ExitSignFallback />}><ExitSignModel session={s} /></Suspense>
-          </ModelBoundary>
+        <group position={[0, 1.55, s.index === 0 ? .2 : .35]}>
+          <ExitDoorLabel />
         </group>
       </>}
       </group>;
@@ -467,7 +446,7 @@ function Scene({ live, revision, entitySkin, onInteraction, onEnd }: { live: Liv
 export function BackroomsCanvas(props: { live: Live; revision: number; entitySkin: EntitySkin | null; onInteraction: () => void; onEnd: () => void }) {
   // Fetch models that only appear mid-run while the briefing is still on screen.
   useEffect(() => {
-    for (const url of [fistsAsset.url, keyAsset.url, fireworkModelUrl, exitSignUrl]) useGLTF.preload(url);
+    for (const url of [fistsAsset.url, keyAsset.url, fireworkModelUrl]) useGLTF.preload(url);
     // Other explorers wear this suit.
     useLoader.preload(USDLoader, playerAsset.url);
     preloadItemArtwork();

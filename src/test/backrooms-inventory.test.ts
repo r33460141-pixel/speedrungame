@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { DESK_TOP, FIREWORK_STUN_SECONDS, createFirework, createSession, dropPose, interact, reload, stepFireworks, stepReload, shoot, applySnapshot, snapshot, applyClaim, claim, visibleProp } from "@/backrooms/rules";
+import { DESK_TOP, FIREWORK_STUN_SECONDS, createFirework, createSession, interact, reload, stepFireworks, stepReload, shoot, applySnapshot, snapshot, applyClaim, claim } from "@/backrooms/rules";
 import { INITIAL_HOTBAR, itemCount } from "@/backrooms/inventory";
 import { inVent, VENT_FLOOR } from "@/backrooms/uploaded-map";
+import { deskWorldToLocal } from "@/backrooms/furniture";
 describe("Backrooms physical inventory", () => {
     it("spawns exactly one key in the vent, never on a table", () => {
         const s = createSession();
@@ -13,45 +14,52 @@ describe("Backrooms physical inventory", () => {
             expect(s.desks.some(d => d.x === p.x && d.z === p.z)).toBe(false);
         }
     });
-    it("spawns exactly three ladder rungs in separated, seed-randomized map areas", () => {
+    it("spawns exactly three ladder rungs on desks in separated, seed-randomized map areas", () => {
         const sessions = [1, 2, 3, 4].map(seed => createSession(0, seed));
         const locations = sessions.map(s => {
             const rungs = s.props.filter(p => p.kind === "rung");
             expect(rungs).toHaveLength(3);
             expect(Math.max(...rungs.map(p => p.z)) - Math.min(...rungs.map(p => p.z))).toBeGreaterThan(60);
+            for (const rung of rungs) {
+                expect(s.desks.some(desk => desk.x === rung.x && desk.z === rung.z)).toBe(true);
+                expect(rung.y).toBeCloseTo(DESK_TOP + .045);
+            }
             return JSON.stringify(rungs.map(({ x, z }) => [x, z]));
         });
         expect(new Set(locations).size).toBeGreaterThan(1);
     });
-    it("spawns fireworks on desks and in drawers without legacy guns or ammo", () => {
+    it("places exactly one pickup on each desk without legacy guns or ammo", () => {
         for (let index = 0; index < 8; index++) {
             const s = createSession(index, 1);
             expect(s.props.some(p => p.kind === "gun" || p.kind === "ammo")).toBe(false);
             const fireworks = s.props.filter(p => p.kind === "firework");
-            if (index === 7) { expect(fireworks).toHaveLength(0); continue; }
-            const tableItems = fireworks.filter(p => p.id.startsWith("firework-table-"));
-            const drawerItems = fireworks.filter(p => p.id.startsWith("drawer-loot-"));
-            expect(tableItems).toHaveLength(2);
-            expect(drawerItems).toHaveLength(2);
-            for (const p of tableItems) {
-                expect(p.y - .08).toBe(DESK_TOP);
-                expect(s.desks.some(d => d.x === p.x && d.z === p.z)).toBe(true);
+            const deskItems = s.props.filter(p => p.kind === "rung" || p.kind === "firework" || (p.kind === "objective" && index !== 0));
+            expect(deskItems).toHaveLength(s.desks.length);
+            const counts = Array<number>(s.desks.length).fill(0);
+            for (const p of deskItems) {
+                const deskIndex = p.kind === "firework"
+                    ? Number(p.id.slice("firework-table-".length))
+                    : s.desks.findIndex(desk => desk.x === p.x && desk.z === p.z);
+                const desk = s.desks[deskIndex];
+                expect(desk).toBeDefined();
+                if (!desk) throw new Error("Missing desk for spawned item");
+                counts[deskIndex] = (counts[deskIndex] ?? 0) + 1;
+                if (p.kind === "firework") {
+                    expect(p.y - DESK_TOP).toBeCloseTo(.08);
+                    const local = deskWorldToLocal(desk, p.x, p.z);
+                    expect(Math.abs(local.x)).toBeLessThan(.61);
+                    expect(Math.abs(local.z)).toBeLessThan(.26);
+                }
             }
-            for (const p of drawerItems) {
-                expect(p.y).toBeCloseTo(.69);
-                expect(visibleProp(s, p)).toBe(false);
-                expect(dropPose(s, p)).toEqual({ x: p.x, y: p.y, z: p.z });
-                s.opened.push(p.id.replace("drawer-loot-", "drawer-"));
-                expect(visibleProp(s, p)).toBe(true);
-            }
+            expect(counts).toEqual(Array<number>(s.desks.length).fill(1));
         }
     });
-    it("randomizes fireworks across available desks without changing their stock", () => {
+    it("randomizes firework positions while keeping one pickup on every desk", () => {
         const locations = [1, 2, 3, 4, 5, 6].map(seed => {
             const s = createSession(1, seed);
-            const tableItems = s.props.filter(p => p.id.startsWith("firework-table-"));
-            expect(tableItems).toHaveLength(2);
-            return JSON.stringify(tableItems.map(({ x, z }) => [x, z]));
+            const fireworks = s.props.filter(p => p.kind === "firework");
+            expect(fireworks).toHaveLength(s.desks.length - s.props.filter(p => p.kind === "objective").length);
+            return JSON.stringify(fireworks.map(({ id, x, z }) => [id, x, z]));
         });
         expect(new Set(locations).size).toBeGreaterThan(1);
     });
@@ -70,6 +78,17 @@ describe("Backrooms physical inventory", () => {
         const nextGuest = createSession(1, 3);
         expect(applySnapshot(nextGuest, snapshot(host))).toBe(true);
         expect(nextGuest.inv.fireworks).toBe(1);
+    });
+    it("interacts with the nearest item when multiple desk pickups are in range", () => {
+        const s = createSession(1, 3);
+        s.props = [
+            { id: "farther-objective", kind: "objective", x: 1.5, y: 1.5, z: 0 },
+            { id: "closer-firework", kind: "firework", x: 0, y: 1.25, z: 0 },
+        ];
+        Object.assign(s.body, { x: 0, y: 0, z: 0 });
+        expect(interact(s)).toBe("Firework picked up");
+        expect(s.inv.fireworks).toBe(1);
+        expect(s.collected).not.toContain("farther-objective");
     });
     it("consumes ladder rungs from the carried count as they are placed", () => {
         const s = createSession(0, 3);

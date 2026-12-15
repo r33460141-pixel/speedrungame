@@ -171,7 +171,7 @@ export function createSession(index = 0, seed = 1, timeLimit = DEFAULT_TIME_LIMI
   const fireworkDeskPool = originalDesks.map((_, index) => index).filter(index => {
     const desk = originalDesks[index];
     return !!desk && !session.props.some(p =>
-      (p.kind === "objective" || p.kind === "rung") && Math.hypot(p.x - desk.x, p.z - desk.z) < 2.6);
+      (p.kind === "objective" || p.kind === "rung") && p.x === desk.x && p.z === desk.z);
   });
   const deskKeepouts = [
     { x: body.x, z: body.z, radius: 1.2 },
@@ -187,17 +187,11 @@ export function createSession(index = 0, seed = 1, timeLimit = DEFAULT_TIME_LIMI
     const desk = session.desks[deskIndex];
     if (desk) { p.x = desk.x; p.z = desk.z; }
   }
-  for (let slot = 0; slot < 2 && fireworkDeskPool.length; slot++) {
-    const poolIndex = Math.floor(session.rand() * fireworkDeskPool.length);
-    const deskIndex = fireworkDeskPool.splice(poolIndex, 1)[0];
-    if (deskIndex === undefined) throw new Error("Missing firework desk spawn location");
+  for (const deskIndex of fireworkDeskPool) {
     const desk = session.desks[deskIndex];
     if (!desk) continue;
-    const drawer = deskLocalToWorld(desk, DRAWER_X, .65);
-    session.props.push(
-      { id: `firework-table-${slot}`, kind: "firework", x: desk.x, y: DESK_TOP + .08, z: desk.z },
-      { id: `drawer-loot-${deskIndex}`, kind: "firework", x: drawer.x, y: .69, z: drawer.z },
-    );
+    const position = deskLocalToWorld(desk, (session.rand() - .5) * 1.2, (session.rand() - .5) * .5);
+    session.props.push({ id: `firework-table-${deskIndex}`, kind: "firework", x: position.x, y: DESK_TOP + .08, z: position.z });
   }
   const baseCollision = v.collisionAt;
   v.collisionAt = (x, y, z) => {
@@ -255,7 +249,13 @@ export function dropPose(s: Session, p: Prop) {
   return { x: drawer.x, y: p.y, z: drawer.z };
 }
 export function nearby(s: Session) {
-  return s.props.filter((p) => visibleProp(s, p)).find((p) => Math.hypot(p.x - s.body.x, p.z - s.body.z) < 2 && (Math.abs(p.y - s.body.y) < 2 || (p.kind === "ladder" && s.climbed && s.body.y >= VENT_FLOOR - .1)));
+  let closest: Prop | undefined, closestDistance = 2;
+  for (const p of s.props) {
+    if (!visibleProp(s, p) || (Math.abs(p.y - s.body.y) >= 2 && !(p.kind === "ladder" && s.climbed && s.body.y >= VENT_FLOOR - .1))) continue;
+    const distance = Math.hypot(p.x - s.body.x, p.z - s.body.z);
+    if (distance < closestDistance) { closest = p; closestDistance = distance; }
+  }
+  return closest;
 }
 export function nearThing(s: Session): { kind: "drawer"; i: number } | null {
   const b = s.desks.findIndex(d => {
